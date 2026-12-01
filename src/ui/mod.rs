@@ -1,9 +1,15 @@
+mod bone_binding;
+mod bones;
 mod canvas;
 mod forms;
 mod inspector;
+mod layers;
+mod library;
 mod panels;
+mod selection_tools;
 mod style;
 mod timeline;
+mod tool_bar;
 use super::{agent, edit::Edit, mcp, pixels, project::*, session::Session, workspace::*};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use eframe::egui::*;
@@ -18,13 +24,75 @@ use std::{
 use style::*;
 
 type TextureKey = (usize, Option<usize>, usize, Option<usize>, Option<[u8; 3]>);
+#[derive(Default)]
+struct SpriteTextures {
+    textures: HashMap<TextureKey, TextureHandle>,
+    cached_project: Option<std::sync::Arc<Project>>,
+}
+impl SpriteTextures {
+    fn texture(
+        &mut self,
+        ctx: &Context,
+        p: &std::sync::Arc<Project>,
+        s: Selection,
+        tint: u8,
+        w: &Workspace,
+    ) -> TextureId {
+        if self
+            .cached_project
+            .as_ref()
+            .is_none_or(|old| !std::sync::Arc::ptr_eq(old, p))
+        {
+            self.textures.clear();
+            self.cached_project = Some(p.clone());
+        }
+        let layer = (tint != 0 && w.onion_layer_only).then_some(s.layer);
+        let color = if tint != 0 && w.onion_mode == crate::onion::OnionMode::Tinted {
+            let [r, g, b, _] = rgb(if tint == 1 {
+                &w.tint_previous
+            } else {
+                &w.tint_next
+            })
+            .unwrap();
+            Some([r, g, b])
+        } else {
+            None
+        };
+        // Color pickers can emit a new tint every mouse move. Limit abandoned GPU textures.
+        if self.textures.len() > 640 {
+            self.textures.clear();
+        }
+        let key = (s.character, s.clip, s.frame, layer, color);
+        self.textures
+            .entry(key)
+            .or_insert_with(|| {
+                let c = &p.characters[s.character];
+                let mut rgba = pixels::compose(c, c.frame(s).unwrap(), layer);
+                if let Some(color) = color {
+                    for px in rgba.chunks_exact_mut(4) {
+                        px[..3].copy_from_slice(&color);
+                    }
+                }
+                ctx.load_texture(
+                    format!("pix-{}-{:?}-{}-{tint}", s.character, s.clip, s.frame),
+                    ColorImage::from_rgba_unmultiplied(
+                        [c.width as usize, c.height as usize],
+                        &rgba,
+                    ),
+                    TextureOptions::NEAREST,
+                )
+            })
+            .id()
+    }
+}
 pub struct Editor {
     session: Session,
     bridge: Option<mcp::Bridge>,
     form: Option<forms::Form>,
     logo: TextureHandle,
-    textures: HashMap<TextureKey, TextureHandle>,
-    cached_revision: u64,
+    images: SpriteTextures,
+    selection_tools: selection_tools::SelectionTools,
+    bones: bones::BoneEditor,
     board: canvas::Board,
     notice: Option<(String, Instant)>,
     preview_frame: usize,
@@ -64,8 +132,9 @@ impl Editor {
             bridge,
             form: None,
             logo,
-            textures: HashMap::new(),
-            cached_revision: u64::MAX,
+            images: Default::default(),
+            selection_tools: Default::default(),
+            bones: Default::default(),
             board: Default::default(),
             notice: note.map(|s| (s, Instant::now())),
             preview_frame: 0,
@@ -110,7 +179,6 @@ impl Editor {
         }
         self.session.workspace.playing = false;
         self.board.reset_gesture();
-        self.session.workspace.region = None;
         self.after_edit();
     }
     fn travel(&mut self, redo: bool) {
@@ -148,49 +216,15 @@ impl Editor {
         self.edit(Edit::AddFrame { mode });
         self.session.workspace.region = None;
     }
-    fn texture(&mut self, ctx: &Context, p: &Project, s: Selection, tint: u8) -> TextureId {
-        if self.cached_revision != self.session.revision() {
-            self.textures.clear();
-            self.cached_revision = self.session.revision();
-        }
-        let w = &self.session.workspace;
-        let layer = (tint != 0 && w.onion_layer_only).then_some(s.layer);
-        let color = if tint != 0 && w.onion_mode == crate::onion::OnionMode::Tinted {
-            let [r, g, b, _] = rgb(if tint == 1 {
-                &w.tint_previous
-            } else {
-                &w.tint_next
-            })
-            .unwrap();
-            Some([r, g, b])
-        } else {
-            None
-        };
-        // Color pickers can emit a new tint every mouse move. Limit abandoned GPU textures.
-        if self.textures.len() > 640 {
-            self.textures.clear();
-        }
-        let key = (s.character, s.clip, s.frame, layer, color);
-        self.textures
-            .entry(key)
-            .or_insert_with(|| {
-                let c = &p.characters[s.character];
-                let mut rgba = pixels::compose(c, c.frame(s).unwrap(), layer);
-                if let Some(color) = color {
-                    for px in rgba.chunks_exact_mut(4) {
-                        px[..3].copy_from_slice(&color);
-                    }
-                }
-                ctx.load_texture(
-                    format!("pix-{}-{:?}-{}-{tint}", s.character, s.clip, s.frame),
-                    ColorImage::from_rgba_unmultiplied(
-                        [c.width as usize, c.height as usize],
-                        &rgba,
-                    ),
-                    TextureOptions::NEAREST,
-                )
-            })
-            .id()
+    fn texture(
+        &mut self,
+        ctx: &Context,
+        p: &std::sync::Arc<Project>,
+        s: Selection,
+        tint: u8,
+    ) -> TextureId {
+        self.images
+            .texture(ctx, p, s, tint, &self.session.workspace)
     }
     fn process_agents(&mut self, ctx: &Context) {
         while let Some(req) = self
@@ -220,7 +254,6 @@ impl Editor {
             if result.is_ok() && !read {
                 if revision != self.session.revision() || prior != self.session.selection() {
                     self.board.reset_gesture();
-                    self.session.workspace.region = None;
                     self.form = None;
                 }
                 self.after_edit();
@@ -305,7 +338,7 @@ impl Editor {
         }
     }
     fn keys(&mut self, ctx: &Context) {
-        if self.form.is_some() || ctx.wants_keyboard_input() {
+        if self.form.is_some() || self.bones.split.is_some() || ctx.wants_keyboard_input() {
             return;
         }
         let (pressed, mods) = ctx.input(|i| {
@@ -355,6 +388,10 @@ impl Editor {
                 Key::I => Some(Tool::Picker),
                 Key::H => Some(Tool::Hand),
                 Key::M => Some(Tool::Select),
+                Key::Q => Some(Tool::Lasso),
+                Key::W => Some(Tool::Magic),
+                Key::C => Some(Tool::ColorSelect),
+                Key::K => Some(Tool::Bone),
                 _ => None,
             };
             if let Some(t) = tool {
@@ -396,7 +433,12 @@ impl Editor {
                 }
                 Key::ArrowLeft => self.step(-1),
                 Key::ArrowRight => self.step(1),
-                Key::Escape => self.session.workspace.region = None,
+                Key::Escape => {
+                    self.board.reset_gesture();
+                    self.bones.cancel_drag();
+                    self.selection_tools = Default::default();
+                    self.session.workspace.region = None;
+                }
                 Key::Plus | Key::Equals => self.zoom(1),
                 Key::Minus => self.zoom(-1),
                 _ => {}
@@ -404,9 +446,32 @@ impl Editor {
         }
     }
     fn set_tool(&mut self, t: Tool) {
+        if self.session.workspace.tool != t {
+            self.board.reset_gesture();
+            self.bones.cancel_drag();
+            if t == Tool::ColorSelect {
+                self.start_color_selection();
+            }
+            if t == Tool::Bone {
+                self.session.workspace.edit_bone = None;
+            }
+        }
         self.session.workspace.tool = t;
-        if t == Tool::Gradient {
+        if t == Tool::Bone {
+            self.session.workspace.tab = Tab::Rig;
+        } else if self.session.workspace.tab == Tab::Rig {
             self.session.workspace.tab = Tab::Drawing;
+        }
+        if matches!(
+            t,
+            Tool::Gradient
+                | Tool::Select
+                | Tool::Lasso
+                | Tool::Magic
+                | Tool::ColorSelect
+                | Tool::Bone
+        ) {
+            self.session.workspace.playing = false;
         }
         if t == Tool::Select {
             self.note(
@@ -433,6 +498,7 @@ impl eframe::App for Editor {
             .frame(frame(BG, 0, 0))
             .show(ctx, |ui| self.canvas(ui));
         self.dialog(ctx);
+        self.bone_dialog(ctx);
         if let Some((msg, created)) = &self.notice {
             if created.elapsed() < Duration::from_secs(6) {
                 Area::new(Id::new("estado transitorio"))
@@ -451,6 +517,42 @@ impl eframe::App for Editor {
                 ctx.request_repaint_after(Duration::from_secs(1));
             } else {
                 self.notice = None;
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod visibility_tests {
+    use super::*;
+    #[test]
+    fn an_inspector_snapshot_cannot_poison_the_four_timeline_thumbnails() {
+        let ctx = Context::default();
+        let w = Workspace::default();
+        let mut cache = SpriteTextures::default();
+        let mut project = std::sync::Arc::new(crate::example::project());
+        let at = crate::example::selection();
+        for visible in [false, true, false, true] {
+            let inspector = project.clone();
+            let snapshot = std::sync::Arc::make_mut(&mut project);
+            snapshot.characters[at.character].layers[at.layer].visible = visible;
+            let mut ids = Vec::new();
+            let output = ctx.run(Default::default(), |ctx| {
+                cache.texture(ctx, &inspector, at, 0, &w);
+                for frame in 0..4 {
+                    ids.push(cache.texture(ctx, &project, Selection { frame, ..at }, 0, &w));
+                }
+            });
+            for id in ids {
+                let (_, update) = output
+                    .textures_delta
+                    .set
+                    .iter()
+                    .find(|(candidate, _)| *candidate == id)
+                    .expect("each thumbnail uses the new snapshot");
+                let ImageData::Color(image) = &update.image else {
+                    panic!("expected RGBA sprite")
+                };
+                assert_eq!(image.pixels.iter().any(|pixel| pixel.a() > 0), visible);
             }
         }
     }

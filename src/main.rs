@@ -11,7 +11,10 @@ mod onion;
 mod palettes;
 mod pixels;
 mod project;
+mod rig;
+mod selection;
 mod session;
+mod skeleton;
 mod storage;
 #[cfg(test)]
 mod tests;

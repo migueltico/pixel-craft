@@ -19,12 +19,20 @@
 3. Pausá con **Espacio**, elegí el segundo cuadro y pulsá **O**. La piel de cebolla te deja ver dónde estaba la pata en la pose anterior mientras dibujás la siguiente.
 4. Para probar otra marcha, elegí la **pose base** de Lumbre y usá **Crear animación**. La nueva secuencia tiene sus propios cuadros. Podés volver a la caminata original desde la biblioteca.
 
+## El espacio de trabajo
+
+La **Biblioteca** muestra cada personaje como una rama. Desplegala para abrir su **Pose base** y sus animaciones. El menú **Añadir** crea personajes y animaciones e importa sprites. Los archivos se guardan desde la barra principal.
+
+La barra sobre el lienzo cambia con la herramienta. Con el **selector mágico (W)** elegí **Lazo mágico** y **Sumar** o **Restar** antes de rodear los píxeles. En ventanas estrechas, la forma se elige en el desplegable de la misma barra. **Opciones** reúne las acciones sobre la selección.
+
+El **Inspector** tiene vistas de **Capas**, **Animación**, **Cebolla** y **Huesos**. En **Capas**, el ojo controla la visibilidad y la fila activa determina qué opacidad y efectos editás. **Organizar** permite renombrar, duplicar o reordenar esa capa. La vista previa tiene su propio espacio plegable bajo las propiedades.
+
 ## Dibujar
 
 | En el lienzo | Acción inicial |
 | --- | --- |
 | Clic izquierdo y arrastrar | Dibujar con la herramienta seleccionada |
-| Clic derecho y arrastrar | Borrar en la capa activa |
+| Clic derecho y arrastrar | Borrar al dibujar. Con **Huesos (K)**, un clic derecho sobre un tramo permite insertar una articulación. |
 | Ctrl + clic derecho | Tomar el color visible y seguir con la herramienta anterior |
 | Mayús + clic izquierdo y arrastrar | Trazar una línea entre dos puntos |
 | Clic central y arrastrar | Desplazar el lienzo ampliado |
@@ -35,10 +43,45 @@
 - **Selección y movimiento.** **M** delimita una región. **V** desplaza sus píxeles o el dibujo de la capa si trabajás sin selección.
 - **Color.** El clic izquierdo sobre una muestra elige el color principal y el derecho elige el secundario. **X** los intercambia. **D** crea un degradado con niveles y tramado ajustables. El botón **+** añade una muestra. En **Paletas** podés cambiar de paleta o guardar la tuya en el proyecto.
 
+## Seleccionar y aplicar un degradado
+
+| Herramienta | Gesto |
+| --- | --- |
+| **Marco (M)** | Arrastrá para seleccionar un rectángulo o elegí **Elipse** sobre el lienzo para rodear un ojo o una pelota. |
+| **Lazo (Q)** | Dibujá el contorno a mano alzada y soltá para cerrarlo. |
+| **Selector mágico (W)** | Elegí **Marco**, **Elipse** o **Lazo mágico** sobre el lienzo y rodeá la zona. Solo se seleccionan los píxeles pintados, incluso si están separados. Los huecos transparentes quedan libres. |
+| **Selección por color (C)** | Tocá una muestra en el lienzo y ajustá la tolerancia con la rueda o el deslizador. **Acumular muestras** añade más colores. Podés limitar la búsqueda a la selección anterior. |
+
+Para sombrear un ojo, rodealo con **Q**, elegí **Opciones → Solo pintados** si querés respetar sus huecos, y pulsá **D**. Arrastrá en la dirección de la luz. El borde naranja marca los píxeles que pueden cambiar. **Sumar**, **Restar** e **Intersecar** permiten afinar la selección. **Esc** la quita.
+
+## Esqueletos e IK
+
+Para probar la cinemática inversa, abrí el menú con el nombre del proyecto y elegí **Abrir ejemplo de IK**. Lumbre ya tiene muslo, pierna y pie conectados. En **Objetivo (IK)**, arrastrá el extremo del pie y elegí **Aplicar aquí** o **+ Cuadro con pose**.
+
+![Lumbre con una cadena de tres huesos, el radio de influencia del tobillo y el inspector de IK](docs/esqueleto-ik.png)
+
+### Armar tu propia articulación
+
+1. Rodeá la parte que querés mover, por ejemplo la pata desde la rodilla hasta el pie. Elegí **Vincular hueso**, escribí un nombre y arrastrá en el lienzo desde la rodilla hasta la punta del pie. Pulsá **Crear hueso**.
+2. Con **Huesos (K)**, arrastrá la punta para girar o el pivote para trasladar. Podés ajustar **X**, **Y** y **Giro** en el inspector. **Aplicar aquí** guarda la pose en el cuadro actual. **+ Cuadro con pose** conserva ese cuadro y aplica el cambio en una copia.
+3. Usá **Retocar con lápiz** para añadir, recolorear o borrar píxeles del hueso. Al volver a girarlo, esos retoques viajan con él. **Terminar** devuelve la edición a la capa completa.
+4. En **K**, abrí **Guardar una postura**, escribí el nombre y pulsá **Guardar postura**. En otra animación del mismo personaje, elegí el mismo hueso y la postura guardada, ubicá el pivote y aplicá.
+
+Para vincular una pieza por proximidad, elegí **Nuevo hueso → Área del hueso** en la barra superior. En **Huesos**, ajustá **Alcance px**, nombrá el grupo y arrastrá del pivote a la punta. El contorno naranja marca el área de captura. **Selección exacta** vincula únicamente los píxeles de la máscara que dibujaste. **Píxeles vinculados → Incorporar píxeles** permite ampliar un grupo en el cuadro activo.
+
+Con **K**, hacé **clic derecho sobre el tramo** donde querés una articulación. Ajustá la posición si hace falta, nombrá el segundo hueso y pulsá **Insertar**. Los dos tramos comparten el pivote nuevo. La operación conserva los dibujos y tiempos de todos los cuadros y se puede deshacer.
+
+Para encadenar piezas, elegí un **Padre** al crear el siguiente hueso. El pivote del hijo se une al extremo del padre, incluso entre capas. Si ambos están en la misma capa, el hijo puede tomar píxeles de la selección del padre según la distancia a cada tramo. En **Unión con el padre**, **Influencia px** ajusta la transición de giro cerca de la unión. Con cero, la pieza gira rígidamente.
+
+**Giro (FK)** mueve un hueso y sus descendientes. **Objetivo (IK)** mueve el extremo de una cadena con el anclaje fijo. Elegí cuántos huesos participan y hacia qué lado se flexiona. Si el objetivo está fuera del alcance, la cadena se extiende conservando la longitud de sus tramos.
+
+La rotación toma los colores originales por vecino más cercano. El pivote funciona como articulación fija y cada cuadro conserva sus píxeles editables. El formato `.pixelcraft` 3 abre proyectos de las versiones 1 y 2.
+
 ## Animación y capas
 
 | Para | En el editor |
 | --- | --- |
+| Mostrar u ocultar una capa | El ojo del inspector y el de la pista actúan sobre la misma capa en todos los cuadros. Un punto atenuado en la pista indica que la celda contiene dibujo oculto. |
 | Ajustar el ritmo | En **Configurar animación**, indicá la cantidad de cuadros, la duración total o los FPS. Podés repartir el tiempo por igual, conservar las proporciones o editar un cuadro individual. |
 | Trabajar con poses | Cada columna de la línea de tiempo ocupa el tiempo real de su cuadro. Elegí una celda para activar el cuadro y la capa, arrastrá una miniatura para reordenar o recorré la regla para revisar un instante. El borde superior ajusta la altura del panel. |
 | Repetir una parte | Marcá el inicio y el fin con una etiqueta en **Bucle**. **Espacio** reproduce ese tramo. **Animación completa** vuelve al clip entero. |

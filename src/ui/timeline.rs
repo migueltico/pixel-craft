@@ -20,9 +20,10 @@ impl Editor {
         let s = self.session.selection();
         let c = &project.characters[s.character];
         let clip = s.clip.map(|n| &c.clips[n]);
-        let max_height = (ctx.screen_rect().height() * 0.55).max(180.);
+        let min_height = if clip.is_some() { 205. } else { 92. };
+        let max_height = (ctx.screen_rect().height() * 0.55).max(min_height);
         TopBottomPanel::bottom("secuenciador").resizable(true).default_height(216.)
-            .height_range(148. ..=max_height).frame(frame(PANEL, 10, 5)).show(ctx, |ui| {
+            .height_range(min_height..=max_height).frame(frame(PANEL, 10, 5)).show(ctx, |ui| {
             ui.set_min_width(ui.available_width());
             let width = ui.available_width();
             ui.horizontal(|ui| {
@@ -92,9 +93,12 @@ impl Editor {
                         let rect = Rect::from_min_size(pos2(labels.left(),labels.top()+RULER+FRAMES+tag_height+row as f32*TRACK),vec2(label_w,TRACK-1.));
                         if s.layer == layer_id {pen.rect_filled(rect,2,SELECTED);}
                         let tone = if !layer.visible {MUTED} else if s.layer==layer_id {ACCENT} else {TEXT};
-                        pen.text(rect.left_center()+vec2(4.,0.),Align2::LEFT_CENTER,"\u{e81e}",glyph(10.),tone);
+                        let eye=Rect::from_min_max(rect.min,pos2(rect.left()+20.,rect.bottom()));
+                        pen.text(eye.center(),Align2::CENTER_CENTER,if layer.visible{"\u{e890}"}else{"\u{ed1a}"},glyph(11.),tone);
+                        let toggle=ui.interact(eye,ui.id().with(("ojo pista",layer_id)),Sense::click()).on_hover_text(if layer.visible{"Ocultar capa en todos los cuadros"}else{"Mostrar capa en todos los cuadros"});
+                        if toggle.clicked(){self.edit(Edit::LayerVisibility{layer:layer_id,visible:!layer.visible});}
                         pen.with_clip_rect(rect.shrink2(vec2(2.,0.))).text(rect.left_center()+vec2(20.,0.),Align2::LEFT_CENTER,&layer.name,body(11.),tone);
-                        let response=ui.interact(rect,ui.id().with(("pista",layer_id)),Sense::click()).on_hover_text(format!("Seleccionar la capa {} en el cuadro actual.",layer.name));
+                        let response=ui.interact(Rect::from_min_max(pos2(rect.left()+20.,rect.top()),rect.max),ui.id().with(("pista",layer_id)),Sense::click()).on_hover_text(format!("Seleccionar la capa {} en el cuadro actual.",layer.name));
                         if response.clicked(){self.select(Selection{layer:layer_id,..s});}
                     }
                     let available=ui.available_width().max(1.);
@@ -188,10 +192,11 @@ impl Editor {
                                     pen.rect_filled(cell,2,if selected{SELECTED}else{BG});
                                     if w>9. {
                                         let color=if selected{ACCENT}else{MUTED};
-                                        if full && layer.visible {pen.circle_filled(cell.center(),3.2,color);}else{pen.circle_stroke(cell.center(),3.2,Stroke::new(1.0_f32,color));}
+                                        if f.rigs.contains_key(&j) {pen.line_segment([cell.left_top()+vec2(2.,3.),cell.left_top()+vec2(7.,3.)],Stroke::new(2.0_f32,AMBER));}
+                                        if full {pen.circle_filled(cell.center(),3.2,if layer.visible{color}else{color.gamma_multiply(0.48)});}else{pen.circle_stroke(cell.center(),3.2,Stroke::new(1.0_f32,color));}
                                     }
                                     let action=ui.interact(cell,ui.id().with(("celda",i,j)),Sense::click())
-                                        .on_hover_text(format!("{} · Cuadro {} · {}",layer.name,i+1, if full{"Con píxeles"}else{"Vacío"}));
+                                        .on_hover_text(format!("{} · Cuadro {} · {}",layer.name,i+1, if !layer.visible && full{"Con píxeles · Capa oculta"}else if full{"Con píxeles"}else{"Vacío"}));
                                     if action.clicked(){self.select(Selection{frame:i,layer:j,..s});}
                                 }
                             }

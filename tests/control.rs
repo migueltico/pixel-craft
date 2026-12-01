@@ -267,7 +267,7 @@ fn agent_controls_layer_effects_palettes_tags_and_precise_exposures() {
     let file = dir.path().join("taller.pixelcraft");
     agent.call("save_project", json!({"path":file}));
     agent.call("open_project", json!({"path":file}));
-    assert_eq!(agent.data("project_info", json!({}))["version"], 2);
+    assert_eq!(agent.data("project_info", json!({}))["version"], 3);
 }
 
 #[test]
@@ -315,4 +315,276 @@ fn visible_editor_reflects_agent_edits_and_renders_its_native_surface() {
         "set_workspace",
         json!({"tab":"guide","grid":false,"size":1,"preview_running":true}),
     );
+}
+#[test]
+fn a_corrected_knee_is_reusable_after_saving_and_other_frames_keep_their_pixels() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = Client::start(dir.path(), false);
+    agent.call(
+        "new_project",
+        json!({"name":"Banco","character":"Zorro","width":10,"height":10,"discard_unsaved":true}),
+    );
+    fn draw(a: &mut Client, steps: Value) {
+        a.call("apply_edits", json!({"steps":steps}));
+    }
+    fn bitmap(a: &mut Client) -> Vec<u8> {
+        let v = a.data("read_frame", json!({"include_rgba":true}));
+        STANDARD.decode(v["rgba"].as_str().unwrap()).unwrap()
+    }
+    fn px(image: &[u8], x: usize, y: usize) -> &[u8] {
+        &image[(y * 10 + x) * 4..(y * 10 + x + 1) * 4]
+    }
+    draw(
+        &mut agent,
+        json!([
+            {"operation":{"type":"paint","tool":"line","size":1,"color":"#DD6622","points":[[3,3],[3,6]]}},
+            {"operation":{"type":"paint","tool":"pencil","size":1,"color":"#123456","points":[[5,3]]}}
+        ]),
+    );
+    let original = bitmap(&mut agent);
+    agent.call(
+        "select_pixels",
+        json!({"shape":"rectangle","points":[[2,3],[4,6]],"painted_only":true}),
+    );
+    draw(
+        &mut agent,
+        json!([{"operation":{"type":"bind_bone","name":"Rodilla","pivot":[3,3],"tip":[3,6]}}]),
+    );
+    assert_eq!(bitmap(&mut agent), original);
+    draw(
+        &mut agent,
+        json!([
+            {"operation":{"type":"add_clip","name":"Paso"}},
+            {"operation":{"type":"pose_bone","name":"Rodilla","new_frame":true,"placement":{"pivot":[3,3],"angle":-90}}}
+        ]),
+    );
+    let rotating=agent.data("read_frame",json!({"preview":{"name":"Rodilla","placement":{"pivot":[3,3],"angle":0}},"include_rgba":true}));
+    assert_eq!(
+        STANDARD.decode(rotating["rgba"].as_str().unwrap()).unwrap(),
+        original
+    );
+    let bent = bitmap(&mut agent);
+    assert_eq!(px(&bent, 6, 3), [221, 102, 34, 255]);
+    assert_eq!(px(&bent, 3, 6)[3], 0);
+    draw(
+        &mut agent,
+        json!([
+            {"bone":"Rodilla","operation":{"type":"paint","tool":"pencil","size":1,"color":"#AADDFF","points":[[6,2]]}},
+            {"bone":"Rodilla","operation":{"type":"paint","tool":"eraser","size":1,"color":"#000000","points":[[6,3]]}},
+            {"operation":{"type":"save_bone_shape","name":"Rodilla","preset":"Pata corregida"}}
+        ]),
+    );
+    let corrected = bitmap(&mut agent);
+    draw(
+        &mut agent,
+        json!([{"operation":{"type":"pose_bone","new_frame":true,"name":"Rodilla","placement":{"pivot":[4,4],"angle":0}}}]),
+    );
+    let straight = bitmap(&mut agent);
+    assert_eq!(px(&straight, 5, 7), [170, 221, 255, 255]);
+    assert_eq!(px(&straight, 4, 7)[3], 0);
+    assert_eq!(px(&straight, 5, 3), [18, 52, 86, 255]);
+    agent.call("history", json!({"redo":false}));
+    assert_eq!(bitmap(&mut agent), corrected);
+    agent.call("history", json!({"redo":true}));
+    assert_eq!(bitmap(&mut agent), straight);
+    let file = dir.path().join("poses.pixelcraft");
+    agent.call("save_project", json!({"path":file}));
+    agent.call("open_project", json!({"path":file}));
+    agent.call(
+        "select_context",
+        json!({"selection":{"character":0,"clip":0,"frame":0,"layer":0}}),
+    );
+    assert_eq!(bitmap(&mut agent), original);
+    draw(
+        &mut agent,
+        json!([
+            {"operation":{"type":"add_clip","name":"Salto"}},
+            {"operation":{"type":"pose_bone","name":"Rodilla","variant":"Pata corregida","placement":{"pivot":[3,3],"angle":-90}}}
+        ]),
+    );
+    assert_eq!(bitmap(&mut agent), corrected);
+    let exported = agent.data(
+        "export_atlas",
+        json!({"directory":dir.path(),"options":{"scope":"clip","columns":1,"godot":true}}),
+    );
+    let atlas = image::open(Path::new(exported["directory"].as_str().unwrap()).join("sprites.png"))
+        .unwrap()
+        .to_rgba8();
+    assert_eq!(atlas.as_raw(), &corrected);
+    draw(
+        &mut agent,
+        json!([{"operation":{"type":"duplicate_layer","name":"Otra pata"}},{"operation":{"type":"move_layer","to":0}}]),
+    );
+    let info = agent.data("project_info", json!({}));
+    let bones = info["characters"][0]["bones"].as_array().unwrap();
+    assert_eq!(bones.len(), 2);
+    assert_eq!(bones[0]["layer"], 1);
+    assert_eq!(bones[1]["layer"], 0);
+    draw(
+        &mut agent,
+        json!([{"operation":{"type":"remove_layer"}},{"operation":{"type":"add_frame","mode":"blank"}}]),
+    );
+    assert!(bitmap(&mut agent).chunks_exact(4).all(|p| p[3] == 0));
+}
+#[test]
+fn linked_bones_share_pivots_and_an_ik_pose_can_be_previewed_keyed_and_reopened() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = Client::start(dir.path(), false);
+    a.call(
+        "new_project",
+        json!({"name":"IK","character":"Pierna","width":24,"height":24,"discard_unsaved":true}),
+    );
+    a.call("apply_edits",json!({"steps":[
+        {"operation":{"type":"paint","tool":"line","size":2,"color":"#F58631","points":[[12,6],[12,17]]}},
+        {"operation":{"type":"bind_bone","name":"Muslo","area":[10,6,5,13],"pivot":[12,6],"tip":[12,10]}},
+        {"operation":{"type":"bind_bone","name":"Pierna","parent":"Muslo","radius":3,"area":[10,10,5,9],"pivot":[1,1],"tip":[12,14]}},
+        {"operation":{"type":"bind_bone","name":"Pie","parent":"Pierna","radius":2,"area":[10,14,5,5],"pivot":[2,2],"tip":[12,17]}},
+        {"operation":{"type":"add_clip","name":"Paso"}}
+    ]}));
+    let base = a.data("read_frame", json!({"include_rgba":true}))["rgba"].clone();
+    let cyc=a.raw("apply_edits",json!({"steps":[{"operation":{"type":"link_bone","name":"Muslo","parent":"Pie","radius":2}}]}));
+    assert_eq!(cyc["isError"], true);
+    let goal = json!({"target":[17,12],"links":3,"bend":"left"});
+    let preview = a.data(
+        "read_frame",
+        json!({"include_rgba":true,"preview":{"name":"Pie","ik":goal}}),
+    )["rgba"]
+        .clone();
+    assert_ne!(preview, base);
+    assert_eq!(
+        a.data("read_frame", json!({"include_rgba":true}))["rgba"],
+        base
+    );
+    a.call("apply_edits",json!({"steps":[{"operation":{"type":"solve_ik","name":"Pie","goal":goal,"new_frame":true}}]}));
+    assert_eq!(
+        a.data("read_frame", json!({"include_rgba":true}))["rgba"],
+        preview
+    );
+    fn endpoint(p: &Value, length: f64) -> [f64; 2] {
+        let t = p["angle"].as_f64().unwrap().to_radians();
+        [
+            p["pivot"][0].as_f64().unwrap() - length * t.sin(),
+            p["pivot"][1].as_f64().unwrap() + length * t.cos(),
+        ]
+    }
+    let info = a.data("project_info", json!({}));
+    let character = &info["characters"][0];
+    let frames = &character["clips"][0]["frames"];
+    assert_eq!(character["bones"][2]["parent"], "Pierna");
+    assert_eq!(frames.as_array().unwrap().len(), 2);
+    let poses = frames[1]["poses"].as_array().unwrap();
+    let get = |n: &str| &poses.iter().find(|p| p["name"] == n).unwrap()["placement"];
+    assert_eq!(get("Muslo")["pivot"], json!([12, 6]));
+    for (parent, child) in [("Muslo", "Pierna"), ("Pierna", "Pie")] {
+        let e = endpoint(get(parent), 4.);
+        assert_eq!(get(child)["pivot"], json!(e.map(|v| v.round() as i32)));
+    }
+    let end = endpoint(get("Pie"), 3.);
+    assert!((end[0] - 17.).hypot(end[1] - 12.) < 1.6);
+    let path = dir.path().join("esqueleto.pixelcraft");
+    a.call("save_project", json!({"path":path}));
+    a.call("open_project", json!({"path":path}));
+    a.call(
+        "select_context",
+        json!({"selection":{"character":0,"clip":0,"frame":1,"layer":0}}),
+    );
+    assert_eq!(
+        a.data("read_frame", json!({"include_rgba":true}))["rgba"],
+        preview
+    );
+    a.call(
+        "select_context",
+        json!({"selection":{"character":0,"clip":0,"frame":0,"layer":0}}),
+    );
+    assert_eq!(
+        a.data("read_frame", json!({"include_rgba":true}))["rgba"],
+        base
+    );
+    a.call("apply_edits",json!({"steps":[{"operation":{"type":"pose_bone","name":"Muslo","placement":{"pivot":[12,6],"angle":90}}}]}));
+    let d = a.data("project_info", json!({}));
+    let keys = d["characters"][0]["clips"][0]["frames"][0]["poses"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        keys.iter().find(|p| p["name"] == "Pie").unwrap()["placement"],
+        json!({"pivot":[4,6],"angle":90})
+    );
+}
+
+#[test]
+fn exact_and_capsule_binding_capture_only_their_pixels_and_subdivision_round_trips() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::start(dir.path(), false);
+    client.call(
+        "new_project",
+        json!({"name":"Grupos","character":"Brazo","width":20,"height":20,"discard_unsaved":true}),
+    );
+    let draw = |c: &mut Client, steps: Value| {
+        c.call("apply_edits", json!({"steps":steps}));
+    };
+    let bitmap = |c: &mut Client| {
+        let frame = c.data("read_frame", json!({"include_rgba":true}));
+        STANDARD.decode(frame["rgba"].as_str().unwrap()).unwrap()
+    };
+    fn pixel(im: &[u8], x: usize, y: usize) -> [u8; 4] {
+        im[(y * 20 + x) * 4..(y * 20 + x + 1) * 4]
+            .try_into()
+            .unwrap()
+    }
+    draw(
+        &mut client,
+        json!([
+            {"operation":{"type":"paint","tool":"line","size":1,"color":"#DD6611","points":[[3,8],[15,8]]}},
+            {"operation":{"type":"paint","tool":"pencil","size":1,"color":"#BB2211","points":[[7,10]]}},
+            {"operation":{"type":"paint","tool":"pencil","size":1,"color":"#22AACC","points":[[7,12]]}},
+            {"operation":{"type":"paint","tool":"pencil","size":1,"color":"#22AACC","points":[[8,12]]}},
+            {"operation":{"type":"bind_bone","name":"Brazo","pivot":[3,8],"tip":[15,8],"reach":2}},
+            {"operation":{"type":"bind_bone","name":"Marca","pivot":[6,12],"tip":[8,12],"area":[7,12,1,1]}},
+            {"operation":{"type":"paint","tool":"pencil","size":1,"color":"#FFABAA","points":[[12,7]]}},
+            {"operation":{"type":"capture_bone","name":"Brazo","reach":2}},
+            {"operation":{"type":"add_clip","name":"Prueba"}}
+        ]),
+    );
+    let base = bitmap(&mut client);
+    draw(
+        &mut client,
+        json!([
+            {"operation":{"type":"pose_bone","name":"Brazo","placement":{"pivot":[3,5],"angle":0},"new_frame":true}},
+            {"operation":{"type":"pose_bone","name":"Marca","placement":{"pivot":[5,12],"angle":0}}}
+        ]),
+    );
+    let moved = bitmap(&mut client);
+    assert_eq!(pixel(&moved, 7, 7), [187, 34, 17, 255]);
+    assert_eq!(pixel(&moved, 12, 4), [255, 171, 170, 255]);
+    assert_eq!(pixel(&moved, 12, 7)[3], 0);
+    assert_eq!(pixel(&moved, 6, 12), [34, 170, 204, 255]);
+    assert_eq!(pixel(&moved, 8, 12), [34, 170, 204, 255]);
+    assert_eq!(pixel(&moved, 7, 12)[3], 0);
+    draw(
+        &mut client,
+        json!([{"operation":{"type":"split_bone","name":"Brazo","child":"Antebrazo","at":0.5}}]),
+    );
+    assert_eq!(bitmap(&mut client), moved);
+    let info = client.data("project_info", json!({}));
+    assert_eq!(info["characters"][0]["bones"][0]["reach"], 2);
+    assert_eq!(info["characters"][0]["bones"][1]["parent"], "Brazo");
+    client.call("history", json!({"redo":false}));
+    assert_eq!(
+        client.data("project_info", json!({}))["characters"][0]["bones"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    client.call("history", json!({"redo":true}));
+    let file = dir.path().join("cadena.pixelcraft");
+    client.call("save_project", json!({"path":file}));
+    client.call("open_project", json!({"path":file}));
+    for (i, expected) in [base, moved].iter().enumerate() {
+        client.call(
+            "select_context",
+            json!({"selection":{"character":0,"clip":0,"frame":i,"layer":0}}),
+        );
+        assert_eq!(&bitmap(&mut client), expected);
+    }
 }

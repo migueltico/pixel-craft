@@ -42,6 +42,7 @@ pub fn paint(
             w as usize,
             x as usize + y as usize * w as usize,
             color,
+            None,
         );
         return Ok(());
     }
@@ -100,7 +101,7 @@ pub fn paint(
     }
     Ok(())
 }
-fn raster_line(from: [i32; 2], to: [i32; 2], mut stamp: impl FnMut(i32, i32)) {
+pub(crate) fn raster_line(from: [i32; 2], to: [i32; 2], mut stamp: impl FnMut(i32, i32)) {
     let [mut x, mut y] = from;
     let [tx, ty] = to;
     let dx = (tx - x).abs();
@@ -181,7 +182,7 @@ pub struct Gradient {
     pub steps: u8,
     #[serde(default)]
     pub dither: bool,
-    pub region: Option<[u32; 4]>,
+    pub region: Option<crate::selection::Area>,
 }
 impl Gradient {
     pub fn draw(&self, bytes: &mut [u8], w: u32, h: u32) -> Result<()> {
@@ -197,7 +198,14 @@ impl Gradient {
                     .into(),
             );
         }
-        let [left, top, width, height] = self.region.unwrap_or([0, 0, w, h]);
+        let full = crate::selection::Area::Rect([0, 0, w, h]);
+        let area = self.region.as_ref().unwrap_or(&full);
+        if !area.valid(w, h) {
+            return Err("La máscara sale del lienzo.".into());
+        }
+        let Some([left, top, width, height]) = area.bounds() else {
+            return Ok(());
+        };
         if width == 0
             || height == 0
             || left >= w
@@ -214,6 +222,9 @@ impl Gradient {
         const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
         for y in top..top + height {
             for x in left..left + width {
+                if !area.has(x, y) {
+                    continue;
+                }
                 let t = (((x as i32 - self.from[0]) as f32 * dx
                     + (y as i32 - self.from[1]) as f32 * dy)
                     / denom)
@@ -236,7 +247,13 @@ impl Gradient {
         Ok(())
     }
 }
-fn flood(data: &mut [u8], width: usize, start: usize, color: [u8; 4]) {
+fn flood(
+    data: &mut [u8],
+    width: usize,
+    start: usize,
+    color: [u8; 4],
+    area: Option<&crate::selection::Area>,
+) {
     let previous: [u8; 4] = data[start * 4..start * 4 + 4].try_into().unwrap();
     if previous == color {
         return;
@@ -244,7 +261,9 @@ fn flood(data: &mut [u8], width: usize, start: usize, color: [u8; 4]) {
     let count = data.len() / 4;
     let mut stack = vec![start];
     while let Some(p) = stack.pop() {
-        if data[p * 4..p * 4 + 4] != previous {
+        if area.is_some_and(|a| !a.has((p % width) as u32, (p / width) as u32))
+            || data[p * 4..p * 4 + 4] != previous
+        {
             continue;
         }
         data[p * 4..p * 4 + 4].copy_from_slice(&color);
@@ -269,22 +288,36 @@ pub fn transform(
     flip: bool,
     dx: i32,
     dy: i32,
-    region: Option<[u32; 4]>,
+    region: Option<&crate::selection::Area>,
 ) -> Result<()> {
     if dx.unsigned_abs() > w || dy.unsigned_abs() > h {
         return Err("El desplazamiento supera el lienzo.".into());
     }
-    let [left, top, width, height] = region.unwrap_or([0, 0, w, h]);
+    let full = crate::selection::Area::Rect([0, 0, w, h]);
+    let area = region.unwrap_or(&full);
+    if !area.valid(w, h) {
+        return Err("La máscara sale del lienzo.".into());
+    }
+    let Some([left, top, width, height]) = area.bounds() else {
+        return Ok(());
+    };
     if width == 0 || height == 0 || left >= w || top >= h || width > w - left || height > h - top {
         return Err("La selección sale del lienzo.".into());
     }
     let old = bytes.to_vec();
     for y in top..top + height {
-        let start = ((y * w + left) * 4) as usize;
-        bytes[start..start + (width * 4) as usize].fill(0);
+        for x in left..left + width {
+            if area.has(x, y) {
+                let start = ((y * w + x) * 4) as usize;
+                bytes[start..start + 4].fill(0);
+            }
+        }
     }
     for y in top as i32..(top + height) as i32 {
         for x in left as i32..(left + width) as i32 {
+            if !area.has(x as u32, y as u32) {
+                continue;
+            }
             let nx = if flip {
                 (2 * left + width - 1) as i32 - x
             } else {
@@ -320,4 +353,54 @@ pub fn compose(c: &Character, f: &Frame, only: Option<usize>) -> Vec<u8> {
         }
     }
     out
+}
+#[allow(clippy::too_many_arguments)]
+pub fn brush(
+    bytes: &mut [u8],
+    w: u32,
+    h: u32,
+    ink: Ink,
+    size: u8,
+    points: &[[i32; 2]],
+    color: [u8; 4],
+    perfect: bool,
+    area: Option<&crate::selection::Area>,
+) -> Result<()> {
+    if area.is_some_and(|a| !a.valid(w, h)) {
+        return Err("La máscara sale del lienzo.".into());
+    }
+    if ink == Ink::Fill && area.is_some() {
+        let &[x, y] = points.first().ok_or("El relleno necesita un origen.")?;
+        if x < 0
+            || y < 0
+            || x >= w as i32
+            || y >= h as i32
+            || points.len() > 32768
+            || !(1..=8).contains(&size)
+        {
+            return Err("Relleno fuera de rango.".into());
+        }
+        flood(
+            bytes,
+            w as usize,
+            (y as u32 * w + x as u32) as usize,
+            color,
+            area,
+        );
+        return Ok(());
+    }
+    let original = area.map(|_| bytes.to_vec());
+    if perfect && size == 1 && matches!(ink, Ink::Pencil | Ink::Eraser) {
+        paint_perfect(bytes, w, h, ink, points, color)?;
+    } else {
+        paint(bytes, w, h, ink, size, points, color)?;
+    }
+    if let (Some(mask), Some(old)) = (area, original) {
+        for (i, px) in bytes.chunks_exact_mut(4).enumerate() {
+            if !mask.has(i as u32 % w, i as u32 / w) {
+                px.copy_from_slice(&old[i * 4..i * 4 + 4]);
+            }
+        }
+    }
+    Ok(())
 }

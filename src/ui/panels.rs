@@ -75,6 +75,7 @@ impl Editor {
                         if menu(ui, "Abrir ejemplo") {
                             self.request_replace(Intent::Example);
                         }
+                        if menu(ui,"Abrir ejemplo de IK"){self.request_replace(Intent::IkExample);}
                         if menu(ui, "Atajos del editor") {
                             self.begin(Kind::Keys);
                         }
@@ -171,7 +172,6 @@ impl Editor {
     pub(super) fn library(&mut self, ctx: &Context) {
         let p = self.session.snapshot();
         let s = self.session.selection();
-        let c = &p.characters[s.character];
         SidePanel::left("biblioteca")
             .default_width(218.)
             .width_range(198. ..=320.)
@@ -188,177 +188,7 @@ impl Editor {
                     .id_salt("assets")
                     .auto_shrink([false, false])
                     .show(&mut top_ui, |ui| {
-                        ui.horizontal(|ui| {
-                            txt(ui, "\u{e8f1}", glyph(16.), MUTED);
-                            txt(ui, "Biblioteca", bold(19.), TEXT);
-                        });
-                        ui.add_space(10.);
-                        ui.horizontal(|ui| {
-                            line_title(ui, "Personajes");
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if icon(ui, 0xe710, "Crear personaje", false).clicked() {
-                                    self.begin(Kind::Character);
-                                }
-                                if icon(ui, 0xe8b5, "Importar personaje PNG", false).clicked() {
-                                    self.import();
-                                }
-                            });
-                        });
-                        for (i, person) in p.characters.iter().enumerate() {
-                            let (r, resp) = row(ui, 50., i == s.character, &person.name);
-                            let chip = Rect::from_center_size(
-                                pos2(r.left() + 25., r.center().y),
-                                Vec2::splat(37.),
-                            );
-                            let fills = [
-                                Color32::from_rgb(67, 55, 51),
-                                Color32::from_rgb(57, 49, 47),
-                                Color32::from_rgb(57, 58, 69),
-                            ];
-                            ui.painter().rect_filled(chip, 5, fills[i % 3]);
-                            let tex = self.texture(
-                                ctx,
-                                &p,
-                                Selection {
-                                    character: i,
-                                    ..Default::default()
-                                },
-                                0,
-                            );
-                            sprite(
-                                ui.painter(),
-                                tex,
-                                [person.width, person.height],
-                                chip.shrink(1.),
-                            );
-                            let pen = ui.painter().with_clip_rect(r.shrink(2.));
-                            pen.text(
-                                pos2(r.left() + 51., r.center().y - 8.),
-                                Align2::LEFT_CENTER,
-                                &person.name,
-                                bold(14.),
-                                if i == s.character { ACCENT } else { TEXT },
-                            );
-                            pen.text(
-                                pos2(r.left() + 51., r.center().y + 10.),
-                                Align2::LEFT_CENTER,
-                                format!(
-                                    "{} {}",
-                                    person.clips.len(),
-                                    if person.clips.len() == 1 {
-                                        "animación"
-                                    } else {
-                                        "animaciones"
-                                    }
-                                ),
-                                body(11.5),
-                                MUTED,
-                            );
-                            if resp.clicked() {
-                                self.session.workspace.pan = [0.0, 0.0];
-                                self.select(Selection {
-                                    character: i,
-                                    clip: (!person.clips.is_empty()).then_some(0),
-                                    ..Default::default()
-                                });
-                            }
-                            resp.context_menu(|ui| {
-                                for (title, kind) in [
-                                    ("Renombrar…", Kind::RenameCharacter),
-                                    ("Duplicar…", Kind::CopyCharacter),
-                                    ("Eliminar…", Kind::RemoveCharacter),
-                                ] {
-                                    if kind == Kind::RemoveCharacter && p.characters.len() == 1 {
-                                        continue;
-                                    }
-                                    if menu(ui, title) {
-                                        self.select(Selection {
-                                            character: i,
-                                            clip: (!person.clips.is_empty()).then_some(0),
-                                            ..Default::default()
-                                        });
-                                        self.begin(kind);
-                                    }
-                                }
-                            });
-                        }
-                        ui.add_space(13.);
-                        ui.horizontal(|ui| {
-                            line_title(ui, "Animaciones");
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if icon(ui, 0xe710, "Crear animación", false).clicked() {
-                                    self.begin(Kind::Clip);
-                                }
-                            });
-                        });
-                        for (index, label, count) in std::iter::once((None, "Pose base", None))
-                            .chain(
-                                c.clips
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(i, a)| (Some(i), a.name.as_str(), Some(a.frames.len()))),
-                            )
-                        {
-                            let selected = s.clip == index;
-                            let (r, resp) = row(ui, 31., selected, label);
-                            let fg = if selected { ACCENT } else { MUTED };
-                            ui.painter().text(
-                                pos2(r.left() + 12., r.center().y),
-                                Align2::CENTER_CENTER,
-                                if index.is_none() {
-                                    '\u{e8b9}'
-                                } else {
-                                    '\u{e8b2}'
-                                },
-                                glyph(13.),
-                                fg,
-                            );
-                            let pen = ui.painter().with_clip_rect(Rect::from_min_max(
-                                r.min,
-                                pos2(r.right() - 25., r.bottom()),
-                            ));
-                            pen.text(
-                                pos2(r.left() + 28., r.center().y),
-                                Align2::LEFT_CENTER,
-                                label,
-                                body(13.5),
-                                fg,
-                            );
-                            if let Some(n) = count {
-                                ui.painter().text(
-                                    pos2(r.right() - 8., r.center().y),
-                                    Align2::RIGHT_CENTER,
-                                    n,
-                                    mono(11.),
-                                    fg,
-                                );
-                            }
-                            if resp.clicked() {
-                                self.select(Selection {
-                                    clip: index,
-                                    frame: 0,
-                                    ..s
-                                });
-                            }
-                            if index.is_some() {
-                                resp.context_menu(|ui| {
-                                    for (title, kind) in [
-                                        ("Duplicar animación…", Kind::CopyClip),
-                                        ("Renombrar…", Kind::RenameClip),
-                                        ("Eliminar…", Kind::RemoveClip),
-                                    ] {
-                                        if menu(ui, title) {
-                                            self.select(Selection {
-                                                clip: index,
-                                                frame: 0,
-                                                ..s
-                                            });
-                                            self.begin(kind);
-                                        }
-                                    }
-                                });
-                            }
-                        }
+                        self.character_tree(ui,ctx,&p,s);
                     });
                 let mut palette = ui.new_child(UiBuilder::new().id_salt("paleta").max_rect(
                     Rect::from_min_max(pos2(full.left(), top.bottom() + 6.), full.max),
@@ -421,86 +251,6 @@ impl Editor {
                 {
                     self.begin(Kind::Color);
                 }
-            });
-    }
-    pub(super) fn document_bar(&mut self, ctx: &Context) {
-        let p = self.session.snapshot();
-        let s = self.session.selection();
-        let c = &p.characters[s.character];
-        TopBottomPanel::top("documento activo")
-            .exact_height(68.)
-            .frame(frame(Color32::from_rgb(39, 35, 38), 16, 0))
-            .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    let w = (ui.available_width() - 188.).max(90.);
-                    let (r, _) = ui.allocate_exact_size(vec2(w, 55.), Sense::hover());
-                    let painter = ui.painter().with_clip_rect(r);
-                    painter.text(
-                        r.left_top() + vec2(0., 8.),
-                        Align2::LEFT_TOP,
-                        format!(
-                            "{}   /   {}",
-                            c.name,
-                            if s.clip.is_some() {
-                                "Animación"
-                            } else {
-                                "Personaje"
-                            }
-                        ),
-                        body(12.),
-                        MUTED,
-                    );
-                    painter.text(
-                        r.left_top() + vec2(0., 25.),
-                        Align2::LEFT_TOP,
-                        s.clip
-                            .map(|i| c.clips[i].name.as_str())
-                            .unwrap_or("Pose base"),
-                        bold(23.),
-                        TEXT,
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icon(ui, 0xe710, "Acercar", false).clicked() {
-                            self.zoom(1);
-                        }
-                        if button(
-                            ui,
-                            ' ',
-                            &format!("{}×", self.board.zoom.max(1)),
-                            "Ajustar lienzo",
-                            Tone::Quiet,
-                        )
-                        .clicked()
-                        {
-                            self.session.workspace.zoom = 0;
-                            self.session.workspace.pan = [0.0, 0.0];
-                        }
-                        if icon(ui, 0xe738, "Alejar", false).clicked() {
-                            self.zoom(-1);
-                        }
-                        if icon(
-                            ui,
-                            0xe81e,
-                            "Piel de cebolla (O). Superpone el cuadro anterior para comparar siluetas.",
-                            self.session.workspace.onion,
-                        )
-                        .clicked()
-                        {
-                            self.session.workspace.onion ^= true;
-                        }
-                        if icon(ui, 0xf0e2, "Cuadrícula (G). Muestra el límite de cada píxel cuando ampliás el lienzo.", self.session.workspace.grid).clicked()
-                        {
-                            self.session.workspace.grid ^= true;
-                        }
-                        if ctx.screen_rect().width()>1120. && matches!(self.session.workspace.tool,Tool::Pencil|Tool::Eraser) {
-                            let active=self.session.workspace.pixel_perfect;
-                            if button(ui,' ',"Píxel perfecto","Píxel perfecto. Limpia las esquinas del lápiz o borrador de un píxel.",if active{Tone::Selected}else{Tone::Quiet}).clicked(){
-                                self.session.workspace.pixel_perfect = !active;
-                                if !active { self.session.workspace.size = 1; }
-                            }
-                        }
-                    });
-                });
             });
     }
 }

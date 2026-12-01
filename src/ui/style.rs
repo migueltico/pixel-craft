@@ -161,30 +161,15 @@ pub fn button(ui: &mut Ui, code: char, label: &str, tip: &str, tone: Tone) -> Re
 }
 pub fn row(ui: &mut Ui, height: f32, selected: bool, name: &str) -> (Rect, Response) {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-    ui.painter().rect_filled(
-        rect,
-        5,
-        if selected {
-            SELECTED
-        } else if r.hovered() {
-            RAISED
-        } else {
-            Color32::TRANSPARENT
-        },
-    );
+    if selected || r.hovered() || r.has_focus() {
+        ui.painter()
+            .rect_filled(rect, 2, if selected { SELECTED } else { RAISED });
+    }
     if selected || r.has_focus() {
-        ui.painter().rect_stroke(
-            rect,
-            5,
-            Stroke::new(
-                1.0_f32,
-                if r.has_focus() {
-                    ACCENT
-                } else {
-                    Color32::from_rgb(126, 69, 38)
-                },
-            ),
-            StrokeKind::Inside,
+        ui.painter().rect_filled(
+            Rect::from_min_size(rect.min, vec2(2., rect.height())),
+            0,
+            ACCENT,
         );
     }
     accessible(&r, name);
@@ -224,6 +209,12 @@ pub fn sprite(p: &Painter, id: TextureId, size: [u32; 2], rect: Rect) {
 pub fn color(hex: &str) -> Color32 {
     let [r, g, b, _] = crate::project::rgb(hex).unwrap_or([0, 0, 0, 255]);
     Color32::from_rgb(r, g, b)
+}
+pub fn object_title(ui: &mut Ui, name: &str, kind: &str) {
+    ui.add_space(4.);
+    txt(ui, kind, body(11.5), MUTED);
+    ui.label(RichText::new(name).font(bold(18.)).color(TEXT));
+    ui.add_space(3.);
 }
 pub fn line_title(ui: &mut Ui, label: &str) {
     txt(ui, label, bold(14.), TEXT);

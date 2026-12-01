@@ -12,6 +12,7 @@ fn blank() -> (Project, Selection) {
 }
 fn stroke(x: i32, y: i32, color: &str) -> Edit {
     Edit::Paint {
+        region: None,
         pixel_perfect: false,
         tool: Ink::Pencil,
         color: color.into(),
@@ -98,6 +99,7 @@ fn one_stroke_and_an_entire_clip_are_reversible_and_branching_discards_redo() {
     sess.edit(
         s,
         Edit::Paint {
+            region: None,
             pixel_perfect: false,
             tool: Ink::Pencil,
             color: "#FA1110".into(),
@@ -190,7 +192,7 @@ fn moving_a_selected_foot_keeps_the_body_and_neighboring_pixels() {
     pixels::paint(&mut bytes, 6, 4, Ink::Pencil, 1, &[[2, 0], [2, 1]], body).unwrap();
     pixels::paint(&mut bytes, 6, 4, Ink::Pencil, 1, &[[1, 3], [2, 3]], foot).unwrap();
     pixels::paint(&mut bytes, 6, 4, Ink::Pencil, 1, &[[3, 2]], body).unwrap();
-    pixels::transform(&mut bytes, 6, 4, false, 1, 0, Some([1, 2, 2, 2])).unwrap();
+    pixels::transform(&mut bytes, 6, 4, false, 1, 0, Some(&[1, 2, 2, 2].into())).unwrap();
     let at = |x: usize, y: usize| &bytes[(y * 6 + x) * 4..(y * 6 + x) * 4 + 4];
     assert_eq!(at(2, 0), body);
     assert_eq!(at(3, 2), body);
@@ -457,7 +459,7 @@ fn shapes_perfect_corners_and_selected_dithered_gradient() {
         end_color: "#FFFFFF".into(),
         steps: 3,
         dither: false,
-        region: Some([1, 1, 6, 4]),
+        region: Some([1, 1, 6, 4].into()),
     };
     buf.fill(0);
     g.draw(&mut buf, 8, 8).unwrap();
@@ -560,6 +562,127 @@ fn effects_palettes_and_bindings_round_trip_without_repainting() {
     }
     let decoded: Project = serde_json::from_value(old).unwrap();
     decoded.validate().unwrap();
-    assert_eq!(decoded.version, 2);
+    assert_eq!(decoded.version, 3);
     assert_eq!(decoded.characters[0].layers[0].effects, Effects::default());
+}
+#[test]
+fn selection_masks_clip_gradients_holes_strokes_and_flood_connectivity() {
+    use crate::selection::{Area, Combine, Query, Shape};
+    let (w, h) = (7, 7);
+    let mut buf = vec![0; 7 * 7 * 4];
+    let put = |b: &mut [u8], x: u32, y: u32, color: [u8; 4]| {
+        let i = ((y * w + x) * 4) as usize;
+        b[i..i + 4].copy_from_slice(&color);
+    };
+    for y in 1..=5 {
+        for x in 1..=5 {
+            if x == 1 || x == 5 || y == 1 || y == 5 {
+                put(&mut buf, x, y, [175, 76, 20, 255]);
+            }
+        }
+    }
+    put(&mut buf, 0, 0, [26, 40, 200, 255]);
+    let old = buf.clone();
+    let poly = Query {
+        shape: Shape::Lasso,
+        points: vec![[0, 1], [5, 0], [6, 5], [1, 6]],
+        painted_only: true,
+        ..Default::default()
+    }
+    .select(w, h, &buf, None)
+    .unwrap();
+    assert!(poly.has(1, 2) && !poly.has(3, 3) && !poly.has(0, 0));
+    let g = pixels::Gradient {
+        from: [1, 1],
+        to: [5, 5],
+        start_color: "#010203".into(),
+        end_color: "#FF7711".into(),
+        steps: 6,
+        dither: true,
+        region: Some(poly.clone()),
+    };
+    g.draw(&mut buf, w, h).unwrap();
+    for i in 0..49 {
+        if !poly.has(i % 7, i / 7) {
+            let k = (i * 4) as usize;
+            assert_eq!(buf[k..k + 4], old[k..k + 4]);
+        }
+    }
+    let samples = Query {
+        colors: vec!["#FF701C".into(), "#1A28C8".into()],
+        tolerance: 18,
+        ..Default::default()
+    }
+    .select(w, h, &old, None)
+    .unwrap();
+    assert!(samples.has(0, 0) && samples.has(1, 2) && !samples.has(3, 3));
+    let exact = Query {
+        colors: vec!["#FF701C".into()],
+        tolerance: 0,
+        ..Default::default()
+    }
+    .select(w, h, &old, None)
+    .unwrap();
+    assert_eq!(exact.count(), 0);
+    let ellipse = Query {
+        shape: Shape::Ellipse,
+        points: vec![[1, 1], [5, 5]],
+        ..Default::default()
+    }
+    .select(w, h, &buf, None)
+    .unwrap();
+    assert!(ellipse.has(3, 1) && !ellipse.has(1, 1));
+    let cut = Query {
+        area: Some(Area::Rect([1, 1, 1, 5])),
+        combine: Combine::Subtract,
+        ..Default::default()
+    }
+    .select(w, h, &old, Some(&samples))
+    .unwrap();
+    assert!(!cut.has(1, 2) && cut.has(5, 2));
+    let islands = Area::Pixels {
+        runs: vec![[3, 1, 2], [3, 4, 5]],
+    };
+    let mut clear = vec![0; 7 * 7 * 4];
+    pixels::brush(
+        &mut clear,
+        w,
+        h,
+        pixels::Ink::Fill,
+        1,
+        &[[1, 3]],
+        [9, 8, 7, 255],
+        false,
+        Some(&islands),
+    )
+    .unwrap();
+    assert_eq!(clear.chunks_exact(4).filter(|p| p[3] > 0).count(), 2);
+    let before = clear.clone();
+    pixels::Gradient {
+        region: Some(exact),
+        ..g
+    }
+    .draw(&mut clear, w, h)
+    .unwrap();
+    assert_eq!(clear, before);
+}
+
+#[test]
+fn opening_a_version_two_project_preserves_all_original_poses() {
+    let project = crate::example::project();
+    let mut encoded = serde_json::to_value(&project).unwrap();
+    encoded["version"] = serde_json::json!(2);
+    let loaded: Project = serde_json::from_value(encoded).unwrap();
+    loaded.validate().unwrap();
+    assert_eq!(loaded, project);
+}
+#[test]
+fn ik_example_has_a_working_editable_three_link_leg() {
+    let (p, s) = crate::example::articulated().unwrap();
+    let c = &p.characters[0];
+    assert_eq!(crate::skeleton::chain(c, "Pie").unwrap().len(), 3);
+    let clip = &c.clips[s.clip.unwrap()];
+    assert_eq!(clip.frames.len(), 3);
+    assert_ne!(clip.frames[0].cels, clip.frames[1].cels);
+    assert_ne!(clip.frames[1].cels, clip.frames[2].cels);
 }

@@ -107,6 +107,7 @@ impl Clip {
             if extension == NewFrames::Blank {
                 next.cels.fill(Cel::blank(size[0], size[1]));
                 next.phase = None;
+                next.rigs.clear();
             }
             self.frames.resize(frames, next);
         } else {

@@ -58,6 +58,8 @@ pub struct Character {
     pub layers: Vec<Layer>,
     pub base: Frame,
     pub clips: Vec<Clip>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bones: Vec<crate::rig::Bone>,
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 pub struct Layer {
@@ -95,6 +97,8 @@ pub struct Frame {
     pub duration_ms: u32,
     pub phase: Option<u8>,
     pub cels: Vec<Cel>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub rigs: std::collections::BTreeMap<usize, crate::rig::Plane>,
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Selection {
@@ -106,7 +110,7 @@ pub struct Selection {
 
 fn read_version<'de, D: Deserializer<'de>>(input: D) -> std::result::Result<u32, D::Error> {
     let version = u32::deserialize(input)?;
-    Ok(if version == 1 { 2 } else { version })
+    Ok(if matches!(version, 1 | 2) { 3 } else { version })
 }
 pub fn name(value: &str) -> Result<String> {
     let s = value.trim();
@@ -156,8 +160,10 @@ impl Character {
                 duration_ms: 125,
                 phase: None,
                 cels: vec![Cel::blank(width, height)],
+                rigs: Default::default(),
             },
             clips: vec![],
+            bones: vec![],
         })
     }
     pub fn frame(&self, s: Selection) -> Option<&Frame> {
@@ -185,7 +191,7 @@ impl Character {
 impl Project {
     pub fn new(label: &str, character: Character) -> Result<Self> {
         Ok(Self {
-            version: 2,
+            version: 3,
             name: name(label)?,
             palettes: vec![],
             palette: DEFAULT_PALETTE.iter().map(|s| s.to_string()).collect(),
@@ -203,7 +209,7 @@ impl Project {
         Ok(())
     }
     pub fn validate(&self) -> Result<()> {
-        if self.version != 2 {
+        if self.version != 3 {
             return Err("Esta versión del archivo requiere otro lector de Pixel Craft.".into());
         }
         name(&self.name)?;
@@ -260,6 +266,7 @@ impl Project {
                     );
                 }
             }
+            total += crate::rig::validate(c)?;
             let bytes = (c.width * c.height * 4) as usize;
             for f in std::iter::once(&c.base).chain(c.clips.iter().flat_map(|a| &a.frames)) {
                 if !(20..=10_000).contains(&f.duration_ms)

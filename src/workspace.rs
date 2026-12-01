@@ -10,6 +10,10 @@ pub enum Tool {
     Fill,
     Picker,
     Select,
+    Lasso,
+    Magic,
+    ColorSelect,
+    Bone,
     Hand,
     Line,
     Rectangle,
@@ -18,7 +22,7 @@ pub enum Tool {
     Move,
 }
 impl Tool {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 15] = [
         Self::Pencil,
         Self::Eraser,
         Self::Line,
@@ -27,6 +31,10 @@ impl Tool {
         Self::Fill,
         Self::Picker,
         Self::Select,
+        Self::Lasso,
+        Self::Magic,
+        Self::ColorSelect,
+        Self::Bone,
         Self::Hand,
         Self::Gradient,
         Self::Move,
@@ -43,6 +51,10 @@ impl Tool {
             Self::Fill => "F",
             Self::Picker => "I",
             Self::Select => "M",
+            Self::Lasso => "Q",
+            Self::Magic => "W",
+            Self::ColorSelect => "C",
+            Self::Bone => "K",
             Self::Hand => "H",
         }
     }
@@ -69,6 +81,16 @@ impl Tool {
             }
             Self::Fill => "Pintá una zona conectada del mismo color en la capa activa.",
             Self::Picker => "Tomá el color visible de un píxel, incluida la mezcla de las capas.",
+            Self::Lasso => "Rodeá los píxeles a mano alzada. Al soltar se cierra el contorno.",
+            Self::Magic => {
+                "Arrastrá un marco o un lazo para seleccionar únicamente los píxeles pintados de la capa."
+            }
+            Self::ColorSelect => {
+                "Tocá un color en el lienzo. La rueda ajusta la tolerancia y el inspector permite acumular muestras."
+            }
+            Self::Bone => {
+                "Arrastrá de pivote a punta para crear un hueso. Elegí sus píxeles por selección o por alcance. El clic derecho sobre el tramo inserta una articulación."
+            }
             Self::Select => {
                 "Arrastrá un marco y luego arrastrá dentro para mover sus píxeles. Las flechas ajustan un píxel."
             }
@@ -85,7 +107,11 @@ impl Tool {
             Self::Eraser => "Borrador",
             Self::Fill => "Relleno",
             Self::Picker => "Cuentagotas",
-            Self::Select => "Seleccionar y mover",
+            Self::Select => "Marco de selección",
+            Self::Lasso => "Lazo",
+            Self::Magic => "Selector mágico",
+            Self::ColorSelect => "Selección por color",
+            Self::Bone => "Huesos",
             Self::Hand => "Mano",
             Self::Line => "Línea",
             Self::Rectangle => "Rectángulo",
@@ -101,6 +127,7 @@ pub enum Tab {
     #[serde(alias = "precision")]
     Drawing,
     Onion,
+    Rig,
 }
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -138,11 +165,26 @@ pub struct Workspace {
     pub zoom: u8,
     /// Pan offset in logical screen units from the center of the workspace.
     pub pan: [f32; 2],
-    /// Active rectangular selection [x,y,width,height], or null to clear.
-    pub region: Option<[u32; 4]>,
+    /// Pixel mask: [x,y,width,height] or {"runs":[[y,left,right],...]}. Null clears it.
+    pub region: Option<crate::selection::Area>,
+    #[serde(default)]
+    pub selection_shape: crate::selection::Shape,
+    #[serde(default)]
+    pub selection_combine: crate::selection::Combine,
+    #[serde(default)]
+    pub tolerance: u8,
+    /// Named group to receive raster edits on this frame and layer.
+    pub edit_bone: Option<String>,
+    #[serde(default)]
+    pub ik_mode: bool,
+    #[serde(default = "default_ik_links")]
+    pub ik_links: usize,
     pub tab: Tab,
     pub playing: bool,
     pub preview_running: bool,
+}
+fn default_ik_links() -> usize {
+    2
 }
 impl Default for Workspace {
     fn default() -> Self {
@@ -171,6 +213,12 @@ impl Default for Workspace {
             zoom: 0,
             pan: [0., 0.],
             region: None,
+            selection_shape: Default::default(),
+            selection_combine: Default::default(),
+            tolerance: 18,
+            edit_bone: None,
+            ik_mode: false,
+            ik_links: default_ik_links(),
             tab: Tab::Animation,
             playing: false,
             preview_running: true,
@@ -204,10 +252,14 @@ impl Workspace {
                     .into(),
             );
         }
-        if next.region.is_some_and(|[x, y, w, h]| {
-            w == 0 || h == 0 || x >= width || y >= height || w > width - x || h > height - y
-        }) {
-            return Err("La selección rectangular sale del personaje activo.".into());
+        if !(2..=64).contains(&next.ik_links)
+            || next.tolerance > 100
+            || next
+                .region
+                .as_ref()
+                .is_some_and(|a| !a.valid(width, height))
+        {
+            return Err("Máscara o tolerancia fuera de rango.".into());
         }
         if !(1..=8).contains(&next.size) || next.zoom > 48 || next.onion_alpha > 100 {
             return Err("El pincel admite 1–8 px, el zoom 0–48 y la intensidad 0–100.".into());

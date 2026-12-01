@@ -13,6 +13,7 @@ fn frames(bytes: &[u8], duration_ms: u32) -> Vec<Frame> {
             Frame {
                 duration_ms,
                 phase: None,
+                rigs: Default::default(),
                 cels: vec![Cel(Arc::new(cel))],
             }
         })
@@ -70,4 +71,96 @@ pub fn selection() -> Selection {
         clip: Some(0),
         ..Selection::default()
     }
+}
+/// A separate editable example leaves the original walk and the user's project independent.
+pub fn articulated() -> Result<(Project, Selection)> {
+    use crate::{
+        rig,
+        selection::{Area, Shape, outline},
+        skeleton::{Bend, Goal},
+    };
+    let mut project = project();
+    project.name = "Lumbre · Estudio de IK".into();
+    let c = &mut project.characters[0];
+    c.base = c.clips[0].frames[0].clone();
+    c.base.phase = None;
+    let base = Selection::default();
+    let leg = outline(
+        Shape::Lasso,
+        &[
+            [23, 31],
+            [30, 32],
+            [31, 35],
+            [33, 37],
+            [38, 38],
+            [38, 42],
+            [32, 42],
+            [30, 40],
+            [27, 39],
+            [26, 37],
+            [24, 36],
+        ],
+        c.width,
+        c.height,
+    )?;
+    for (name, area, pivot, tip, parent, radius) in [
+        ("Muslo", leg, [24, 32], [29, 36], None, 0),
+        (
+            "Pierna",
+            Area::Rect([27, 34, 12, 9]),
+            [29, 36],
+            [34, 39],
+            Some("Muslo"),
+            3,
+        ),
+        (
+            "Pie",
+            Area::Rect([32, 37, 7, 6]),
+            [34, 39],
+            [37, 40],
+            Some("Pierna"),
+            2,
+        ),
+    ] {
+        rig::bind(
+            c,
+            base,
+            name,
+            rig::Capture::Exact(&area),
+            pivot,
+            tip,
+            rig::Link {
+                parent: parent.map(str::to_owned),
+                radius,
+            },
+        )?;
+    }
+    let selection = Selection {
+        clip: Some(c.clips.len()),
+        ..base
+    };
+    c.clips.push(Clip {
+        name: "Paso articulado".into(),
+        guide: Guide::Free,
+        tags: vec![],
+        frames: vec![c.base.clone(); 3],
+    });
+    for (i, target) in [(1, [34, 35]), (2, [33, 40])] {
+        rig::inverse(
+            c,
+            Selection {
+                frame: i,
+                ..selection
+            },
+            "Pie",
+            Goal {
+                target,
+                links: 3,
+                bend: Bend::Right,
+            },
+            None,
+        )?;
+    }
+    project.validate()?;
+    Ok((project, selection))
 }

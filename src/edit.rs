@@ -7,6 +7,9 @@ use serde::Deserialize;
 pub struct Step {
     /// Zero-based target. Omit to continue with the selection returned by the previous operation.
     pub selection: Option<Selection>,
+    /// Optional named bone to retouch, including any newly painted pixels.
+    #[serde(default)]
+    pub bone: Option<String>,
     pub operation: Edit,
 }
 
@@ -23,9 +26,60 @@ pub enum Edit {
         height: u32,
         rgba: String,
     },
+    /// Bind painted pixels from an exact mask, or from the capsule when reach is specified.
+    BindBone {
+        name: String,
+        area: Option<crate::selection::Area>,
+        #[schemars(range(min = 1, max = 32))]
+        reach: Option<u8>,
+        pivot: [i32; 2],
+        tip: [i32; 2],
+        parent: Option<String>,
+        #[serde(default = "crate::rig::default_radius")]
+        radius: u8,
+    },
+    /// Add free pixels to the current frame's bone group without changing the drawing.
+    CaptureBone {
+        name: String,
+        area: Option<crate::selection::Area>,
+        #[schemars(range(min = 1, max = 32))]
+        reach: Option<u8>,
+    },
+    /// Split at an interior fraction of a straight segment. The new distal bone inherits its children.
+    SplitBone {
+        name: String,
+        child: String,
+        #[schemars(range(min = 0.0, max = 1.0))]
+        at: f32,
+    },
+    LinkBone {
+        name: String,
+        parent: Option<String>,
+        #[serde(default = "crate::rig::default_radius")]
+        radius: u8,
+    },
+    SolveIk {
+        name: String,
+        goal: crate::skeleton::Goal,
+        #[serde(default)]
+        new_frame: bool,
+        variant: Option<String>,
+    },
+    PoseBone {
+        name: String,
+        placement: crate::rig::Placement,
+        #[serde(default)]
+        new_frame: bool,
+        variant: Option<String>,
+    },
+    SaveBoneShape {
+        name: String,
+        preset: String,
+    },
     Gradient(pixels::Gradient),
     Paint {
         tool: Ink,
+        region: Option<crate::selection::Area>,
         #[serde(default)]
         pixel_perfect: bool,
         color: String,
@@ -38,7 +92,7 @@ pub enum Edit {
         flip: bool,
         dx: i32,
         dy: i32,
-        region: Option<[u32; 4]>,
+        region: Option<crate::selection::Area>,
     },
     AddCharacter {
         name: String,
@@ -95,6 +149,10 @@ pub enum Edit {
     AddLayer {
         name: String,
     },
+    LayerVisibility {
+        layer: usize,
+        visible: bool,
+    },
     SetLayer {
         name: Option<String>,
         visible: Option<bool>,
@@ -131,6 +189,21 @@ pub enum Edit {
         color: String,
     },
 }
+impl Edit {
+    pub fn with_selection(mut self, active: Option<&crate::selection::Area>) -> Self {
+        let target = match &mut self {
+            Self::Paint { region, .. }
+            | Self::Transform { region, .. }
+            | Self::Gradient(pixels::Gradient { region, .. }) => region,
+            Self::BindBone { area, .. } | Self::CaptureBone { area, .. } => area,
+            _ => return self,
+        };
+        if target.is_none() {
+            *target = active.cloned();
+        }
+        self
+    }
+}
 #[derive(Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FrameMode {
@@ -151,7 +224,16 @@ pub fn insert_character(p: &mut Project, mut c: Character) -> Result<Selection> 
     })
 }
 
-pub fn apply(p: &mut Project, mut s: Selection, op: Edit) -> Result<Selection> {
+#[cfg(test)]
+pub fn apply(p: &mut Project, s: Selection, op: Edit) -> Result<Selection> {
+    apply_target(p, s, op, None)
+}
+pub fn apply_target(
+    p: &mut Project,
+    mut s: Selection,
+    op: Edit,
+    bone: Option<&str>,
+) -> Result<Selection> {
     p.check_selection(s)?;
     match op {
         Edit::RenameProject { name: value } => p.name = name(&value)?,
@@ -199,6 +281,21 @@ pub fn apply(p: &mut Project, mut s: Selection, op: Edit) -> Result<Selection> {
                 ..Selection::default()
             };
         }
+        raster @ (Edit::SetPixels { .. }
+        | Edit::Paint { .. }
+        | Edit::Gradient(_)
+        | Edit::Transform { .. }) => {
+            let c = &mut p.characters[s.character];
+            if bone.is_some() || c.frame(s).unwrap().rigs.contains_key(&s.layer) {
+                let before = crate::rig::target(c, s, bone)?;
+                c.frame_mut(s)?.cels[s.layer] = before.clone();
+                edit_character(c, s, raster)?;
+                let after = c.frame(s).unwrap().cels[s.layer].clone();
+                crate::rig::finish_pixels(c, s, bone, &before, after)?;
+            } else {
+                edit_character(c, s, raster)?;
+            }
+        }
         other => return edit_character(&mut p.characters[s.character], s, other),
     }
     Ok(s)
@@ -206,6 +303,94 @@ pub fn apply(p: &mut Project, mut s: Selection, op: Edit) -> Result<Selection> {
 
 fn edit_character(c: &mut Character, mut s: Selection, op: Edit) -> Result<Selection> {
     match op {
+        Edit::BindBone {
+            name,
+            area,
+            reach,
+            pivot,
+            tip,
+            parent,
+            radius,
+        } => {
+            editable(c, s)?;
+            crate::rig::bind(
+                c,
+                s,
+                &name,
+                if let Some(r) = reach {
+                    crate::rig::Capture::Envelope(r)
+                } else {
+                    crate::rig::Capture::Exact(
+                        area.as_ref()
+                            .ok_or("Seleccioná primero los píxeles del hueso.")?,
+                    )
+                },
+                pivot,
+                tip,
+                crate::rig::Link { parent, radius },
+            )?;
+        }
+        Edit::PoseBone {
+            name,
+            placement,
+            new_frame,
+            variant,
+        } => {
+            editable(c, s)?;
+            if new_frame {
+                s = edit_character(
+                    c,
+                    s,
+                    Edit::AddFrame {
+                        mode: FrameMode::Copy,
+                    },
+                )?;
+            }
+            crate::rig::pose(c, s, &name, placement, variant.as_deref())?;
+        }
+        Edit::CaptureBone { name, area, reach } => {
+            editable(c, s)?;
+            let scope = if let Some(r) = reach {
+                crate::rig::Capture::Envelope(r)
+            } else {
+                crate::rig::Capture::Exact(
+                    area.as_ref()
+                        .ok_or("Elegí una selección para ampliar el grupo.")?,
+                )
+            };
+            crate::rig::capture_more(c, s, &name, scope)?;
+        }
+        Edit::SplitBone { name, child, at } => {
+            editable(c, s)?;
+            crate::rig::split_bone(c, s, &name, &child, at)?;
+        }
+        Edit::LinkBone {
+            name,
+            parent,
+            radius,
+        } => {
+            editable(c, s)?;
+            crate::rig::link(c, s, &name, crate::rig::Link { parent, radius })?;
+        }
+        Edit::SolveIk {
+            name,
+            goal,
+            new_frame,
+            variant,
+        } => {
+            editable(c, s)?;
+            if new_frame {
+                s = edit_character(
+                    c,
+                    s,
+                    Edit::AddFrame {
+                        mode: FrameMode::Copy,
+                    },
+                )?;
+            }
+            crate::rig::inverse(c, s, &name, goal, variant.as_deref())?;
+        }
+        Edit::SaveBoneShape { name, preset } => crate::rig::save_shape(c, s, &name, &preset)?,
         Edit::SetPixels {
             x,
             y,
@@ -248,6 +433,7 @@ fn edit_character(c: &mut Character, mut s: Selection, op: Edit) -> Result<Selec
         }
         Edit::Paint {
             tool,
+            region,
             pixel_perfect,
             color,
             size,
@@ -256,11 +442,17 @@ fn edit_character(c: &mut Character, mut s: Selection, op: Edit) -> Result<Selec
             editable(c, s)?;
             let (w, h) = (c.width, c.height);
             let cel = &mut c.frame_mut(s)?.cels[s.layer];
-            if pixel_perfect && size == 1 && matches!(tool, Ink::Pencil | Ink::Eraser) {
-                pixels::paint_perfect(cel.write(), w, h, tool, &points, rgb(&color)?)?;
-            } else {
-                pixels::paint(cel.write(), w, h, tool, size, &points, rgb(&color)?)?;
-            }
+            pixels::brush(
+                cel.write(),
+                w,
+                h,
+                tool,
+                size,
+                &points,
+                rgb(&color)?,
+                pixel_perfect,
+                region.as_ref(),
+            )?;
         }
         Edit::Transform {
             flip,
@@ -277,7 +469,7 @@ fn edit_character(c: &mut Character, mut s: Selection, op: Edit) -> Result<Selec
                 flip,
                 dx,
                 dy,
-                region,
+                region.as_ref(),
             )?;
         }
         Edit::AddClip { name, guide } => {
@@ -332,6 +524,9 @@ fn edit_character(c: &mut Character, mut s: Selection, op: Edit) -> Result<Selec
             }
             s.layer = c.layers.len() - 1;
         }
+        Edit::LayerVisibility { layer, visible } => {
+            c.layers.get_mut(layer).ok_or("La capa no existe.")?.visible = visible;
+        }
         Edit::SetLayer {
             name: value,
             visible,
@@ -360,7 +555,9 @@ fn edit_character(c: &mut Character, mut s: Selection, op: Edit) -> Result<Selec
             }
             let mut copy = c.layers[s.layer].clone();
             copy.name = name(&label)?;
+            crate::rig::remap(c, |l| Some(if l > s.layer { l + 1 } else { l }));
             c.layers.insert(s.layer + 1, copy);
+            crate::rig::duplicate(c, s.layer);
             for frame in c.all_frames_mut() {
                 frame.cels.insert(s.layer + 1, frame.cels[s.layer].clone());
             }
@@ -370,6 +567,33 @@ fn edit_character(c: &mut Character, mut s: Selection, op: Edit) -> Result<Selec
             if c.layers.len() == 1 {
                 return Err("Conserva al menos una capa en el personaje.".into());
             }
+            let orphans = c
+                .bones
+                .iter()
+                .filter(|b| {
+                    b.layer != s.layer
+                        && crate::skeleton::parent(c, b).is_some_and(|p| p.layer == s.layer)
+                })
+                .map(|b| (b.name.clone(), b.layer, b.radius))
+                .collect::<Vec<_>>();
+            for (label, layer, radius) in orphans {
+                crate::rig::link(
+                    c,
+                    Selection { layer, ..s },
+                    &label,
+                    crate::rig::Link {
+                        parent: None,
+                        radius,
+                    },
+                )?;
+            }
+            crate::rig::remap(c, |l| {
+                if l == s.layer {
+                    None
+                } else {
+                    Some(l - usize::from(l > s.layer))
+                }
+            });
             c.layers.remove(s.layer);
             for f in c.all_frames_mut() {
                 f.cels.remove(s.layer);
@@ -380,6 +604,17 @@ fn edit_character(c: &mut Character, mut s: Selection, op: Edit) -> Result<Selec
             if to >= c.layers.len() {
                 return Err("Esa posición de capa no existe.".into());
             }
+            crate::rig::remap(c, |l| {
+                Some(if l == s.layer {
+                    to
+                } else if s.layer < l && l <= to {
+                    l - 1
+                } else if to <= l && l < s.layer {
+                    l + 1
+                } else {
+                    l
+                })
+            });
             let layer = c.layers.remove(s.layer);
             c.layers.insert(to, layer);
             for f in c.all_frames_mut() {
@@ -400,6 +635,7 @@ fn edit_character(c: &mut Character, mut s: Selection, op: Edit) -> Result<Selec
                     let mut next = clip.frames[s.frame].clone();
                     if mode == FrameMode::Blank {
                         next.cels.fill(Cel::blank(c.width, c.height));
+                        next.rigs.clear();
                     }
                     if mode != FrameMode::Copy && clip.guide == Guide::Walk {
                         next.phase = Some((next.phase.unwrap_or(0) + 1) % 4);
@@ -448,6 +684,7 @@ fn edit_character(c: &mut Character, mut s: Selection, op: Edit) -> Result<Selec
                         }
                     }
                     let target = &mut clip.frames[s.frame];
+                    let original = target.cels.clone();
                     target.duration_ms = duration;
                     for (dst, src) in target.cels.iter_mut().zip(next.cels) {
                         for (d, v) in dst.write().chunks_exact_mut(4).zip(src.0.chunks_exact(4)) {
@@ -457,6 +694,13 @@ fn edit_character(c: &mut Character, mut s: Selection, op: Edit) -> Result<Selec
                                 v[3],
                                 crate::effects::Blend::Normal,
                             );
+                        }
+                    }
+                    for (layer, before) in original.into_iter().enumerate() {
+                        let target = Selection { layer, ..s };
+                        if c.frame(s).unwrap().rigs.contains_key(&layer) {
+                            let after = c.frame(s).unwrap().cels[layer].clone();
+                            crate::rig::finish_pixels(c, target, None, &before, after)?;
                         }
                     }
                 }

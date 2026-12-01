@@ -29,6 +29,33 @@ La unidad de trabajo es una animación utilizable en un juego. Para cada resulta
 | Intercambiar con motores | Atlas de un personaje con todas sus animaciones, regiones, tiempos y etiquetas en JSON. Recurso Godot 4 SpriteFrames con tiempos individuales. | Cargar el recurso en AnimatedSprite2D y cotejar las regiones y los tiempos con el JSON. |
 | Recuperar y automatizar | Borrador atómico por ventana, revisión del documento, lotes reversibles y MCP local compartido por la interfaz y el cliente de IA. | Leer desde MCP los píxeles pintados con el ratón. Un lote fallido conserva el estado de partida. |
 
+### Selección y articulaciones en 0.3
+
+| Resultado | Datos y operación | Criterio de aceptación |
+| --- | --- | --- |
+| Recuperar todos los cuadros al volver a mostrar una capa | La visibilidad pertenece al personaje. Inspector, biblioteca, lienzo, cebolla y miniaturas comparten texturas identificadas por la instantánea del proyecto que las generó. | Alternar cuatro veces el ojo de Dibujo en la caminata de Lumbre. Los cuatro cuadros tienen la misma visibilidad y la selección temporal se conserva. |
+| Aplicar color dentro de una silueta | La sesión guarda un rectángulo o tramos inclusivos por fila. Marco, elipse, lazo, alfa y tolerancia de color generan la misma máscara. Lápiz, goma, formas, relleno, degradado y movimiento la consumen. | Degradar un anillo y conservar el centro y el exterior. Un relleno en una isla de la selección se detiene ante una interrupción. Una máscara vacía afecta a cero píxeles. |
+| Fijar qué píxeles pertenecen a cada hueso | Captura por máscara exacta o por segmento con extremos redondeados y alcance en píxeles. El grupo se fija al vincular y se puede ampliar en cada cuadro. | Mover dos grupos vecinos, uno ligado por alcance y otro por una máscara de un píxel, y comprobar las coordenadas del píxel libre entre ellos. |
+| Añadir una articulación a un dibujo animado | Un corte interior reparte el grupo de referencia, las correcciones y cada postura guardada. El hijo distal recibe los descendientes anteriores. Los pivotes conectan en la cuadrícula. | Dividir la pierna de Lumbre y cotejar los píxeles y las duraciones de todos sus cuadros. Resolver una nueva pose con los cuatro tramos. |
+| Doblar una pata de forma reversible | El personaje conserva el grupo nombrado, capa, pivote, extremo y píxeles de referencia. Cada cuadro puede tener una posición, giro y corrección independientes. El arrastre previsualiza en memoria. La aplicación explícita entra en el historial. | Crear un segundo cuadro girado 90°, deshacer y rehacer. Al mover la pata reaparece el dibujo que había debajo. |
+| Reutilizar píxeles retocados | Una postura guardada conserva los píxeles y el sistema de coordenadas en que se corrigieron. Las poses se rasterizan desde esa referencia por muestreo inverso y vecino más cercano. El atlas usa la misma celda compuesta que la pantalla. | Añadir un píxel al pie, borrar otro, guardar, reabrir, reutilizar la postura en un segundo clip y comparar el PNG exportado con el cuadro editado. |
+
+Un grupo se vincula a una capa del personaje. Al dibujar sobre un grupo activo, los píxeles añadidos entran en la corrección de ese cuadro. Los fondos y las otras articulaciones conservan sus propios datos. Las poses copiadas mantienen sus grupos y los cuadros nuevos vacíos empiezan sin ellos. Una copia de capa recibe huesos independientes. El formato 3 conserva los píxeles rasterizados para el dibujo y la exportación, junto con el fondo y los grupos que permiten volver a posar la articulación.
+
+### Esqueleto y cinemática inversa
+
+Cada hueso puede tener un padre y varios hijos dentro del personaje. Un vínculo sitúa el pivote del hijo en la punta del padre. La jerarquía admite ramas y capas distintas y valida que las uniones sean acíclicas. Eliminar la capa de un padre desvincula a los hijos que sobreviven. Al girar un tramo con FK, la rotación se propaga a sus descendientes. Los cuadros y las correcciones siguen editándose por separado.
+
+El objetivo de IK controla el extremo del tramo seleccionado. Una cadena de dos huesos se resuelve mediante la ley de cosenos. Para cadenas más largas se alternan pasadas hacia el anclaje y hacia el objetivo mediante FABRIK. Se conservan las longitudes en coordenadas continuas y al aplicar la pose se redondean los pivotes a la cuadrícula y los giros a grados enteros. La flexión admite el lado actual, izquierda o derecha. [FABRIK, Aristidou y Lasenby](https://www.andreasaristidou.com/publications/papers/FABRIK.pdf)
+
+El radio de influencia pertenece a la unión. Dentro del radio, un peso suave combina los giros del padre y del hijo según la distancia al pivote. El muestreo inverso conserva los colores de la paleta. Las pruebas cubren extremos alcanzables e inalcanzables, las dos direcciones de flexión, la continuidad del pivote, el rechazo de ciclos y la equivalencia entre vista previa, pose aplicada y proyecto reabierto.
+
+### Distribución del editor
+
+La barra situada sobre el lienzo presenta los controles de la herramienta activa. Marco, lazo y selector mágico comparten los modos Nueva, Sumar, Restar e Intersecar. Con Lazo mágico, el contorno dibujado se combina con el alfa de la capa y después con la selección anterior. En una ventana estrecha, las opciones pasan a una segunda fila sobre el lienzo y los controles menos frecuentes se agrupan en un menú. [Barra contextual de Aseprite](https://aseprite.org/docs/context-bar/) · [Selecciones de Krita](https://docs.krita.org/en/user_manual/selections.html)
+
+La biblioteca navega de personaje a pose base y clip. Cada rama puede plegarse. El inspector agrupa las propiedades de la capa, la animación, las referencias de cebolla y el hueso. La barra de herramientas, el inspector, la línea de tiempo y el cliente MCP leen la misma selección del documento. Un cambio de herramienta de dibujo conserva la sección elegida del inspector. [Paneles del editor de Godot](https://docs.godotengine.org/en/stable/getting_started/introduction/first_look_at_the_editor.html) · [Inspector de Godot](https://docs.godotengine.org/en/stable/tutorials/editor/inspector_dock.html)
+
 ## Entidades y relaciones
 
 | Entidad | Propiedades y reglas | Propietario |
@@ -72,6 +99,8 @@ La aplicación de escritorio se escribe en Rust. El mismo ejecutable dibuja la i
 | Motor de juego | Godot 4.6.2 cargó el recurso exportado en un `AnimatedSprite2D`. Se reprodujeron tres animaciones y se cotejaron las regiones y duraciones de sus diez cuadros con el manifiesto. |
 
 En el ejecutable 0.2 se comprobó el arranque maximizado en Windows, la combinación de borrador y cuentagotas, la reasignación del botón derecho, el ajuste de seis cuadros a 1 000 ms y la reproducción de una etiqueta de dos cuadros. El formato de proyecto 2 abre los documentos de la versión 1 con efectos neutros, sin etiquetas y con las muestras originales.
+
+En la versión 0.3 se alternó cuatro veces el ojo sobre la caminata de Lumbre y se compararon los cuatro cuadros RGBA y las miniaturas restauradas. En la ventana nativa, el lazo mágico sumó dos partes de un anillo, la resta recuperó la máscara inicial y el degradado conservó el hueco. El clic derecho subdividió la pierna sin alterar el dibujo de los tres cuadros. También se probó la navegación de la biblioteca entre la animación Reposo de Lumbre y la pose base de Musgo, y la barra contextual con el editor maximizado y en una ventana de 1212 × 763 píxeles de contenido.
 
 Las pruebas funcionales cubren el editor y sus archivos. La facilidad de aprendizaje queda pendiente de una prueba de uso con artistas.
 

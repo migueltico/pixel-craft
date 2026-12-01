@@ -27,6 +27,8 @@ struct New {
 #[serde(deny_unknown_fields)]
 struct Replace {
     #[serde(default)]
+    ik: bool,
+    #[serde(default)]
     discard_unsaved: bool,
 }
 #[derive(Deserialize, JsonSchema)]
@@ -65,7 +67,17 @@ struct History {
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct BonePreview {
+    name: String,
+    placement: Option<crate::rig::Placement>,
+    ik: Option<crate::skeleton::Goal>,
+    variant: Option<String>,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ReadFrame {
+    /// Temporarily pose a named group for this render only.
+    preview: Option<BonePreview>,
     selection: Option<Selection>,
     /// Omit to composite visible layers. Specify a zero-based index to inspect a raw layer.
     layer: Option<usize>,
@@ -125,6 +137,10 @@ pub fn tools() -> Vec<Value> {
             "select_context",
             "Select a character, animation or base pose, frame and drawing layer in the visible editor.",
         ),
+        tool::<crate::selection::Query>(
+            "select_pixels",
+            "Select exact pixels in the active drawing layer. Use a rectangle, ellipse or lasso, painted_only, one or more RGB colors and tolerance. Returns the active mask in workspace.region.",
+        ),
         tool::<Batch>(
             "apply_edits",
             "Apply 1–256 operations atomically as one undo step. Each step can select its target. Later steps inherit the preceding selection. Use paint for strokes or set_pixels for exact RGBA8 rectangles. expected_revision guards against concurrent document edits.",
@@ -171,17 +187,21 @@ fn absolute(path: PathBuf) -> Result<PathBuf> {
 }
 fn detail(s: &Session) -> Value {
     let p = s.project();
+    let pose_info = |frame: &crate::project::Frame| -> Vec<Value> {
+        frame.rigs.iter().flat_map(|(layer,p)|p.keys.iter().map(move |(name,k)|json!({"layer":layer,"name":name,"placement":k.placement,"variant":k.variant,"corrected":k.correction.is_some()}))).collect()
+    };
     let characters:Vec<_>=p.characters.iter().enumerate().map(|(i,c)|{
         let clips:Vec<_>=c.clips.iter().enumerate().map(|(j,a)|{
             let mut start_ms = 0;
             let frames: Vec<_> = a.frames.iter().map(|frame| {
                 let start = start_ms;
                 start_ms += frame.duration_ms;
-                json!({"start_ms":start,"duration_ms":frame.duration_ms,"phase":frame.phase})
+                json!({"start_ms":start,"duration_ms":frame.duration_ms,"phase":frame.phase,"poses":pose_info(frame)})
             }).collect();
             json!({"index":j,"name":a.name,"guide":a.guide,"frames":frames,"tags":a.tags,"frame_count":a.frames.len(),"total_ms":a.total_ms(),"average_fps":a.average_fps()})
         }).collect();
-        json!({"index":i,"name":c.name,"width":c.width,"height":c.height,"layers":c.layers,"clips":clips})
+        let bones=c.bones.iter().map(|b|json!({"name":b.name,"layer":b.layer,"pivot":b.rest.reference.pivot,"tip":b.tip,"parent":b.parent,"radius":b.radius,"reach":b.reach,"shapes":b.shapes.keys().collect::<Vec<_>>() })).collect::<Vec<_>>();
+        json!({"index":i,"name":c.name,"width":c.width,"height":c.height,"layers":c.layers,"clips":clips,"bones":bones,"base_poses":pose_info(&c.base)})
     }).collect();
     json!({"name":p.name,"version":p.version,"palette":p.palette,"palettes":p.palettes,"palette_presets":crate::palettes::PRESETS.iter().map(|v|v.0).collect::<Vec<_>>(),"characters":characters,"file":s.file,"dirty":s.dirty(),"selection":s.selection(),"revision":s.revision(),"can_undo":s.can_undo(),"can_redo":s.can_redo(),"workspace":s.workspace})
 }
@@ -210,7 +230,11 @@ pub fn call(s: &mut Session, method: &str, arguments: Value) -> Result<Value> {
         "load_example" => {
             let a: Replace = args(arguments)?;
             permit_replace(s, a.discard_unsaved)?;
-            s.replace(example::project(), example::selection(), None, false)?;
+            if a.ik {
+                s.load_ik_example()?;
+            } else {
+                s.replace(example::project(), example::selection(), None, false)?;
+            }
         }
         "open_project" => {
             let a: Open = args(arguments)?;
@@ -256,6 +280,23 @@ pub fn call(s: &mut Session, method: &str, arguments: Value) -> Result<Value> {
             let a: PathArg = args(arguments)?;
             s.import(s.selection(), storage::import_png(&absolute(a.path)?)?)?;
         }
+        "select_pixels" => {
+            let query: crate::selection::Query = args(arguments)?;
+            let target = s.selection();
+            let c = &s.project().characters[target.character];
+            let mask = query.select(
+                c.width,
+                c.height,
+                &c.frame(target).unwrap().cels[target.layer].0,
+                s.workspace.region.as_ref(),
+            )?;
+            let count = mask.count();
+            s.workspace.region = Some(mask);
+            s.workspace.playing = false;
+            return Ok(text_result(
+                json!({"count":count,"selection":target,"workspace":{"region":s.workspace.region},"revision":s.revision()}),
+            ));
+        }
         "set_workspace" => {
             let target = s.selection();
             if arguments.get("playing") == Some(&Value::Bool(true))
@@ -286,7 +327,36 @@ pub fn call(s: &mut Session, method: &str, arguments: Value) -> Result<Value> {
             let a: ReadFrame = args(arguments)?;
             let cursor = a.selection.unwrap_or(s.selection());
             s.project().check_selection(cursor)?;
-            let c = &s.project().characters[cursor.character];
+            let current = &s.project().characters[cursor.character];
+            let mut staged;
+            let c = if let Some(preview) = a.preview {
+                staged = current.clone();
+                match (preview.placement, preview.ik) {
+                    (Some(p), None) => crate::rig::pose(
+                        &mut staged,
+                        cursor,
+                        &preview.name,
+                        p,
+                        preview.variant.as_deref(),
+                    )?,
+                    (None, Some(goal)) => crate::rig::inverse(
+                        &mut staged,
+                        cursor,
+                        &preview.name,
+                        goal,
+                        preview.variant.as_deref(),
+                    )?,
+                    _ => {
+                        return Err(
+                            "Indicá una posición o un objetivo de IK en la previsualización."
+                                .into(),
+                        );
+                    }
+                }
+                &staged
+            } else {
+                current
+            };
             let f = c.frame(cursor).unwrap();
             let raw = match a.layer {
                 None => pixels::composite(c, f),

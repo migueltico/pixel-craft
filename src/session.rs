@@ -188,6 +188,7 @@ impl Session {
         self.project().check_selection(s)?;
         if self.current.selection != s {
             self.workspace.region = None;
+            self.workspace.edit_bone = None;
         }
         if self.current.selection.character != s.character || self.current.selection.clip != s.clip
         {
@@ -214,6 +215,10 @@ impl Session {
                 .is_some_and(|i| c.clips[i].tags.iter().any(|t| &t.name == name))
         {
             return Err("La etiqueta no existe en la animación activa.".into());
+        }
+        if let Some(group) = &next.edit_bone {
+            let s = self.selection();
+            crate::rig::target(c, s, Some(group))?;
         }
         self.set_bindings(next.bindings.clone())?;
         self.workspace = next;
@@ -263,6 +268,7 @@ impl Session {
         self.file = file;
         self.workspace.active_tag = None;
         self.workspace.region = None;
+        self.workspace.edit_bone = None;
         self.workspace.pan = [0., 0.];
         self.past.clear();
         self.future.clear();
@@ -286,8 +292,19 @@ impl Session {
         {
             self.workspace.active_tag = None;
         }
-        if before != after {
+        if self.current.selection != after || before != after {
             self.workspace.region = None;
+            self.workspace.edit_bone = None;
+        }
+        if self.workspace.edit_bone.as_ref().is_some_and(|n| {
+            crate::rig::key(
+                project.characters[after.character].frame(after).unwrap(),
+                after.layer,
+                n,
+            )
+            .is_none()
+        }) {
+            self.workspace.edit_bone = None;
         }
         if project == *self.current.project {
             self.current.selection = after;
@@ -313,7 +330,13 @@ impl Session {
     }
     pub fn edit(&mut self, before: Selection, op: Edit) -> Result<()> {
         let mut p = self.project().clone();
-        let after = edit::apply(&mut p, before, op)?;
+        let target = (before == self.selection())
+            .then_some(self.workspace.edit_bone.as_deref())
+            .flatten();
+        let active = (before == self.selection())
+            .then_some(self.workspace.region.as_ref())
+            .flatten();
+        let after = edit::apply_target(&mut p, before, op.with_selection(active), target)?;
         self.commit(p, before, after)
     }
     pub fn import(&mut self, before: Selection, mut c: Character) -> Result<()> {
@@ -348,6 +371,7 @@ impl Session {
         self.workspace.playing = false;
         self.workspace.active_tag = None;
         self.workspace.region = None;
+        self.workspace.edit_bone = None;
         self.checkpoint();
         Ok(())
     }
@@ -366,7 +390,16 @@ impl Session {
         let mut next = before;
         let mut p = self.project().clone();
         for (i, step) in steps.into_iter().enumerate() {
-            next = edit::apply(&mut p, step.selection.unwrap_or(next), step.operation)
+            let target = step.selection.unwrap_or(next);
+            let group = step.bone.as_deref().or_else(|| {
+                (target == before)
+                    .then_some(self.workspace.edit_bone.as_deref())
+                    .flatten()
+            });
+            let active = (target == before)
+                .then_some(self.workspace.region.as_ref())
+                .flatten();
+            next = edit::apply_target(&mut p, target, step.operation.with_selection(active), group)
                 .and_then(|s| {
                     p.validate()?;
                     Ok(s)
@@ -374,6 +407,18 @@ impl Session {
                 .map_err(|e| format!("Operación {}: {e}", i + 1))?;
         }
         self.commit(p, before, next)
+    }
+    pub fn load_ik_example(&mut self) -> Result<()> {
+        let (p, s) = example::articulated()?;
+        self.replace(p, s, None, false)?;
+        self.workspace.tool = crate::workspace::Tool::Bone;
+        self.workspace.tab = crate::workspace::Tab::Rig;
+        self.workspace.edit_bone = Some("Pie".into());
+        self.workspace.ik_mode = true;
+        self.workspace.ik_links = 3;
+        self.workspace.onion = false;
+        self.workspace.preview_running = false;
+        Ok(())
     }
     pub fn open(&mut self, path: &Path) -> Result<()> {
         let p = storage::open_project(path)?;

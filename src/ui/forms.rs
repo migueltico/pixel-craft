@@ -13,6 +13,7 @@ pub(super) enum Intent {
     Open,
     File(PathBuf),
     Example,
+    IkExample,
     New(String, String, u32, u32),
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -383,6 +384,7 @@ impl Editor {
                 }
             }
             Intent::File(path) => self.session.open(&path)?,
+            Intent::IkExample => self.session.load_ik_example()?,
             Intent::Example => {
                 self.session
                     .replace(example::project(), example::selection(), None, false)?
@@ -485,6 +487,7 @@ impl Editor {
                 use crate::edit::Step;
                 self.session.batch(vec![
                     Step {
+                        bone: None,
                         selection: Some(s),
                         operation: Edit::AddClip {
                             name: f.name.clone(),
@@ -492,6 +495,7 @@ impl Editor {
                         },
                     },
                     Step {
+                        bone: None,
                         selection: None,
                         operation: f.clip_edit(),
                     },

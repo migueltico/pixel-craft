@@ -12,6 +12,7 @@ El zoom `0` ajusta el sprite a la ventana. Para recorrer una imagen ampliada, el
 | `new_project`, `load_example`, `open_project`, `save_project` | Crear, cargar el ejemplo, abrir y guardar archivos. Para reemplazar trabajo pendiente se puede guardar primero o indicar `discard_unsaved: true`. |
 | `select_context` | Selecciona personaje, clip, cuadro y capa. Los índices empiezan en cero. Un clip nulo elige la base y su cuadro es cero. |
 | `apply_edits` | Aplica de 1 a 256 operaciones de pintura, píxeles RGBA, transformaciones, paleta, capas, personajes, clips y cuadros. `tools/list` publica las variantes y propiedades de cada operación. |
+| `select_pixels` | Crea una máscara en la capa activa mediante contorno, opacidad o colores. Devuelve la selección exacta en `workspace.region`. |
 | `history` | Deshace o rehace la misma entrada que los botones del editor. Un lote completo cuenta como una entrada. |
 | `read_frame` | Devuelve un PNG del cuadro compuesto o de una capa y, opcionalmente, los bytes RGBA originales en base64. La escala de la imagen es entera y puede ir de 1 a 16. |
 | `set_workspace` | Cambia las propiedades indicadas de herramienta, combinaciones de ratón, colores, píxel perfecto, degradado, zoom, selección, cebolla, etiqueta de reproducción y pestaña. |
@@ -69,3 +70,56 @@ Ejemplo de propiedades para `set_workspace` una vez creada la etiqueta «Salto»
 ```
 
 `onion_mode: "merged"` conserva los colores originales de las referencias. `active_tag: null` selecciona la animación completa. Los atajos del ratón se guardan por perfil. `bindings` es una matriz de ocho filas por tres botones, en el orden izquierdo, derecho y central. El índice de fila suma Ctrl = 1, Mayús = 2 y Alt = 4. Cada acción es `"active"`, `"disabled"` o, por ejemplo, `{"tool":"eraser"}`. Consultá la matriz actual antes de modificarla.
+
+## Seleccionar y posar un grupo
+
+`select_pixels` admite `shape` con `rectangle`, `ellipse` o `lasso`, puntos del lienzo, `painted_only`, hasta 32 muestras RGB en `colors`, `tolerance` de 0 a 100 y `combine` con `replace`, `add`, `subtract` o `intersect`. El área opcional limita la búsqueda. La máscara admite el rectángulo anterior o un objeto con `runs` ordenados, donde cada tramo es `[fila, izquierda, derecha]` con ambos extremos incluidos. Una lista vacía selecciona cero píxeles. Para quitar la máscara usá `set_workspace` con `{"region":null}`.
+
+En el contexto seleccionado, `paint`, `gradient`, `transform` y `bind_bone` usan la máscara activa si se omite la región. Por ejemplo, para seleccionar los tonos de una pata dentro de un contorno:
+
+```json
+{"shape":"lasso","points":[[16,28],[24,29],[22,41],[17,40]],"colors":["#D37638","#FFC480"],"tolerance":18}
+```
+
+Estas operaciones de `apply_edits` vinculan los píxeles seleccionados y aplican una pose. El ejemplo requiere un clip activo y una selección con dibujo.
+
+```json
+{"steps":[
+  {"operation":{"type":"bind_bone","name":"Rodilla","pivot":[20,30],"tip":[20,40]}},
+  {"operation":{"type":"pose_bone","name":"Rodilla","placement":{"pivot":[20,30],"angle":-35},"new_frame":true}}
+]}
+```
+
+En `read_frame`, `preview: {"name":"Rodilla","placement":{"pivot":[20,30],"angle":-35}}` permite inspeccionar el resultado antes de aplicarlo. El ángulo está en grados y el sentido positivo es horario. Cada paso de pintura admite `bone` al lado de `operation` para que los píxeles editados pertenezcan a ese hueso. `save_bone_shape` recibe `name` y `preset` para guardar una postura corregida. Reutilizala con `pose_bone` y `variant` desde otro cuadro o clip del personaje. Si se omite `variant`, se mantiene la corrección actual. Una cadena vacía recupera el grupo original. `project_info` enumera huesos, posturas, ángulos y pivotes por cuadro.
+
+### Esqueletos y objetivos de IK
+
+Para abrir el ejemplo articulado, usá `load_example` con `{"ik":true}`. `bind_bone` admite `parent` y `radius` en píxeles (0–32). `link_bone` cambia el padre y el radio de un hueso existente. Un padre nulo lo convierte en raíz. `project_info` enumera la jerarquía y los pivotes por cuadro.
+
+Con el ejemplo abierto, estos argumentos para `read_frame` previsualizan un objetivo para el pie de Lumbre.
+
+```json
+{"preview":{"name":"Pie","ik":{"target":[34,35],"links":3,"bend":"right"}}}
+```
+
+Para guardar el resultado en una copia del cuadro, enviá esta operación con `apply_edits`.
+
+```json
+{"steps":[{"operation":{"type":"solve_ik","name":"Pie","goal":{"target":[34,35],"links":3,"bend":"right"},"new_frame":true}}]}
+```
+
+`links` elige cuántos tramos participarían desde el extremo hacia sus ancestros. `bend` admite `auto`, `left` y `right`. La copia del cuadro y las poses de toda la cadena forman una sola operación de deshacer. `set_workspace` acepta `ik_mode` e `ik_links` para mostrar los mismos controles en pantalla.
+
+### Captura por alcance y subdivisión
+
+`bind_bone` con `reach` entre 1 y 32 captura los píxeles pintados dentro de esa distancia de un segmento y sus puntas. Al omitir `reach` se usa `area` o la máscara activa. `capture_bone` amplía el grupo del cuadro con los píxeles libres del alcance o máscara indicados. `project_info` muestra `reach` para distinguir el modo de vinculación. El parámetro `radius` controla la flexión junto al pivote.
+
+```json
+{"steps":[
+  {"operation":{"type":"bind_bone","name":"Cola","pivot":[8,16],"tip":[22,16],"reach":3}},
+  {"operation":{"type":"split_bone","name":"Cola","child":"Punta","at":0.5}},
+  {"operation":{"type":"capture_bone","name":"Punta","reach":2}}
+]}
+```
+
+`at` es una fracción interior del segmento. La creación del hijo y el reparto de las posturas son un solo cambio reversible del personaje. `set_workspace` admite `tab: "rig"` para el inspector del esqueleto. Para mostrar los controles de selección mágica en la barra sobre el lienzo, usá `{"tool":"magic","selection_shape":"lasso","selection_combine":"add"}`. Las operaciones de máscara admiten `replace`, `add`, `subtract` e `intersect` desde la ventana y desde MCP.
