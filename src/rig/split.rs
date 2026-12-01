@@ -100,7 +100,7 @@ pub fn split_bone(
 ) -> Result<()> {
     let child = unique(child, c.bones.iter().map(|b| b.name.as_str()))?;
     if c.bones.len() >= 64 {
-        return Err("Un personaje admite hasta 64 huesos.".into());
+        return Err("Un sprite admite hasta 64 huesos.".into());
     }
     if !(at > 0. && at < 1.) {
         return Err("Elegí un punto interior del hueso.".into());
@@ -118,6 +118,7 @@ pub fn split_bone(
     let (w, h) = (c.width, c.height);
     let mut first = original.clone();
     first.tip = mid;
+    first.envelope = original.envelope.map(|e| e.split(at).0);
     let (rest_left, rest_right) = split_stamp(&original, &first, &original.rest, w, h, at);
     first.rest = rest_left;
     let mut tail = Bone {
@@ -126,6 +127,7 @@ pub fn split_bone(
         parent: Some(label.to_owned()),
         radius: default_radius(),
         reach: original.reach,
+        envelope: original.envelope.map(|e| e.split(at).1),
         claimed: None,
         tip: original.tip,
         rest: rest_right,

@@ -21,7 +21,7 @@ fn frames(bytes: &[u8], duration_ms: u32) -> Vec<Frame> {
 }
 fn character(label: &str, bytes: &[u8], idle: &str, duration: u32) -> Character {
     let mut frames = frames(bytes, duration);
-    let mut c = Character::new(label, 48, 48).expect("Personaje de ejemplo");
+    let mut c = Character::new(label, 48, 48).expect("Sprite de ejemplo");
     c.base = frames[0].clone();
     if frames.len() > 2 {
         let mut walk = frames.split_off(2);
@@ -64,6 +64,22 @@ pub fn project() -> Project {
         "Flotar",
         180,
     ));
+    for (id, label) in [(1, "Fauna"), (2, "Entorno")] {
+        p.folders.push(crate::catalog::Folder {
+            id,
+            name: label.into(),
+            parent: None,
+        });
+    }
+    for (sprite, folder) in p.characters.iter_mut().zip([1, 2, 2]) {
+        sprite.folder = Some(folder);
+    }
+    for (name, range) in [("Pelaje", 2..7), ("Vegetación", 24..28), ("Cielo", 28..32)] {
+        p.palette_groups.push(crate::palettes::Group {
+            name: name.into(),
+            colors: p.palette[range].to_vec(),
+        });
+    }
     p
 }
 pub fn selection() -> Selection {

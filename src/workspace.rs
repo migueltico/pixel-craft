@@ -86,16 +86,16 @@ impl Tool {
                 "Arrastrá un marco o un lazo para seleccionar únicamente los píxeles pintados de la capa."
             }
             Self::ColorSelect => {
-                "Tocá un color en el lienzo. La rueda ajusta la tolerancia y el inspector permite acumular muestras."
+                "Tocá un color en el lienzo. La rueda ajusta la tolerancia. Opciones permite acumular muestras."
             }
             Self::Bone => {
-                "Edición: clic para encadenar puntos, Enter para terminar o Esc para cancelar. Arrastrá un punto para ajustarlo. Pose: mové la cadena en el cuadro actual."
+                "Edición: clic para encadenar puntos, Enter o Esc para guardar los tramos marcados. Arrastrá un punto para ajustarlo. Pose: mové la cadena en el cuadro actual."
             }
             Self::Select => {
                 "Arrastrá un marco y luego arrastrá dentro para mover sus píxeles. Las flechas ajustan un píxel."
             }
             Self::Hand => {
-                "Arrastrá para recorrer el lienzo ampliado y ver los píxeles de sus bordes."
+                "Arrastrá para desplazar el lienzo. También podés arrastrar con la rueda presionada."
             }
         }
     }
@@ -139,6 +139,8 @@ pub enum RigMode {
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Workspace {
+    #[serde(default)]
+    pub pattern: crate::pattern::Pattern,
     #[serde(default)]
     pub bindings: crate::controls::Bindings,
     pub tool: Tool,
@@ -186,6 +188,8 @@ pub struct Workspace {
     /// Selected segment in the active layer.
     #[serde(default)]
     pub active_bone: Option<String>,
+    #[serde(default)]
+    pub active_joint: Option<crate::rig::Joint>,
     /// Named group to receive raster edits on this frame and layer.
     pub edit_bone: Option<String>,
     #[serde(default)]
@@ -202,6 +206,7 @@ fn default_ik_links() -> usize {
 impl Default for Workspace {
     fn default() -> Self {
         Self {
+            pattern: Default::default(),
             bindings: Default::default(),
             tool: Tool::Pencil,
             pixel_perfect: false,
@@ -232,6 +237,7 @@ impl Default for Workspace {
             edit_bone: None,
             rig_mode: RigMode::Edit,
             active_bone: None,
+            active_joint: None,
             ik_mode: false,
             ik_links: default_ik_links(),
             tab: Tab::Animation,
@@ -247,9 +253,21 @@ impl Workspace {
             .as_object()
             .ok_or("Se espera un objeto de propiedades.")?
         {
-            full[k] = v.clone();
+            if k == "pattern"
+                && let Some(fields) = v.as_object()
+            {
+                for (field, value) in fields {
+                    full[k][field] = value.clone();
+                }
+            } else {
+                full[k] = v.clone();
+            }
         }
         let next: Self = serde_json::from_value(full).map_err(|e| e.to_string())?;
+        next.pattern.validate()?;
+        if next.pan.iter().any(|v| !v.is_finite()) {
+            return Err("El desplazamiento del lienzo es inválido.".into());
+        }
         for color in [
             &next.color,
             &next.secondary,

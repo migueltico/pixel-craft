@@ -14,10 +14,16 @@ pub(super) enum Intent {
     File(PathBuf),
     Example,
     IkExample,
-    New(String, String, u32, u32),
+    New(String, String, u32, u32, String),
 }
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Kind {
+    CanvasDefault,
+    Folder,
+    RenameFolder,
+    RemoveFolder,
+    Group,
+    RenameGroup,
     New,
     Character,
     Clip,
@@ -45,16 +51,22 @@ pub(super) enum Kind {
 impl Kind {
     fn title(self) -> &'static str {
         match self {
+            Self::CanvasDefault => "Tamaño para sprites nuevos",
+            Self::Folder => "Nueva carpeta",
+            Self::RenameFolder => "Renombrar carpeta",
+            Self::RemoveFolder => "Quitar carpeta",
+            Self::Group => "Nueva categoría",
+            Self::RenameGroup => "Renombrar categoría",
             Self::Effects => "Efectos de capa",
             Self::Tag => "Etiqueta de animación",
             Self::Palette => "Guardar paleta propia",
             Self::New => "Nuevo proyecto",
-            Self::Character => "Crear personaje",
+            Self::Character => "Crear sprite",
             Self::Clip => "Crear animación",
             Self::Layer => "Añadir capa",
             Self::RenameProject => "Renombrar proyecto",
-            Self::RenameCharacter => "Renombrar personaje",
-            Self::CopyCharacter => "Duplicar personaje",
+            Self::RenameCharacter => "Renombrar sprite",
+            Self::CopyCharacter => "Duplicar sprite",
             Self::RenameClip => "Renombrar animación",
             Self::CopyClip => "Duplicar animación",
             Self::RenameLayer => "Renombrar capa",
@@ -71,6 +83,52 @@ impl Kind {
     }
 }
 impl Form {
+    fn destination(&self, p: &Project) -> Option<String> {
+        use Kind::*;
+        let c = &p.characters[self.target.character];
+        let mut parts = vec![p.name.clone()];
+        match self.kind {
+            New | Keys | Connect => return None,
+            RenameProject | Replace | CanvasDefault => {}
+            Color | Group | RenameGroup | Palette => {
+                parts.push("Paleta".into());
+                if matches!(self.kind, Color | RenameGroup)
+                    && let Some(g) = &self.group
+                {
+                    parts.push(g.clone());
+                }
+            }
+            _ => {
+                if let Ok(path) = crate::catalog::path(p, self.folder) {
+                    parts.extend(path.iter().map(|v| v.name.clone()));
+                }
+                if !matches!(self.kind, Character | Folder | RenameFolder | RemoveFolder) {
+                    parts.push(c.name.clone());
+                    if matches!(
+                        self.kind,
+                        Tag | Rate | RemoveFrame | RemoveClip | RenameClip | CopyClip
+                    ) || self.kind == Export && !matches!(self.scope, Scope::Character)
+                    {
+                        parts.push(
+                            self.target
+                                .clip
+                                .map_or("Pose base", |i| &c.clips[i].name)
+                                .into(),
+                        );
+                    }
+                    if self.kind == RemoveFrame
+                        || self.kind == Export && matches!(self.scope, Scope::Frame)
+                    {
+                        parts.push(format!("Cuadro {}", self.target.frame + 1));
+                    }
+                    if matches!(self.kind, Effects | RemoveLayer | RenameLayer) {
+                        parts.push(c.layers[self.target.layer].name.clone());
+                    }
+                }
+            }
+        }
+        Some(parts.join("  /  "))
+    }
     fn clip_edit(&self) -> Edit {
         Edit::ConfigureClip {
             frames: self.frames,
@@ -251,6 +309,11 @@ impl Form {
 }
 pub(super) struct Form {
     kind: Kind,
+    target: Selection,
+    revision: u64,
+    folder: Option<u32>,
+    group: Option<String>,
+    palette: String,
     name: String,
     character: String,
     w: u32,
@@ -280,16 +343,43 @@ pub(super) struct Form {
     error: Option<String>,
 }
 impl Editor {
+    pub(super) fn begin_folder(&mut self, kind: Kind, folder: Option<u32>) {
+        self.begin(kind);
+        if let Some(f) = self.form.as_mut() {
+            f.folder = folder;
+            if matches!(kind, Kind::RenameFolder | Kind::RemoveFolder)
+                && let Some(node) = self
+                    .session
+                    .project()
+                    .folders
+                    .iter()
+                    .find(|f| Some(f.id) == folder)
+            {
+                f.name = node.name.clone();
+            }
+        }
+    }
+    pub(super) fn begin_group(&mut self, kind: Kind, group: Option<String>) {
+        self.begin(kind);
+        if let Some(f) = self.form.as_mut() {
+            f.group = group.clone();
+            if kind == Kind::RenameGroup {
+                f.name = group.unwrap_or_default();
+            }
+        }
+    }
     pub(super) fn begin(&mut self, kind: Kind) {
         let p = self.session.project();
         let s = self.session.selection();
         let c = &p.characters[s.character];
         let clip = s.clip.map(|i| &c.clips[i]);
         let name = match kind {
+            Kind::Folder => "Nueva carpeta".into(),
+            Kind::Group => "Nueva categoría".into(),
             Kind::Tag => format!("Etiqueta {}", clip.map_or(0, |c| c.tags.len()) + 1),
             Kind::Palette => format!("Mi paleta {}", p.palettes.len() + 1),
             Kind::New => "Mi proyecto".into(),
-            Kind::Character => format!("Personaje {}", p.characters.len() + 1),
+            Kind::Character => format!("Sprite {}", p.characters.len() + 1),
             Kind::Clip => {
                 let mut n = 1;
                 let mut v = "Animación".to_string();
@@ -312,12 +402,22 @@ impl Editor {
         };
         let current = clip.filter(|_| kind == Kind::Rate);
         let frames = current.map_or(4, |a| a.frames.len());
+        let [w, h] = p.sprite_size();
         self.form = Some(Form {
             kind,
+            target: s,
+            revision: self.session.revision(),
+            folder: c.folder,
+            group: self
+                .swatches
+                .active
+                .clone()
+                .filter(|n| p.palette_groups.iter().any(|g| &g.name == n)),
+            palette: "Bosque de Ámbar".into(),
             name,
-            character: "Personaje 1".into(),
-            w: if kind == Kind::New { 32 } else { c.width },
-            h: if kind == Kind::New { 32 } else { c.height },
+            character: "Sprite 1".into(),
+            w: if kind == Kind::New { 32 } else { w },
+            h: if kind == Kind::New { 32 } else { h },
             tag_original: None,
             tag_from: s.frame + 1,
             tag_to: clip.map_or(1, |a| a.frames.len()),
@@ -371,6 +471,7 @@ impl Editor {
         }
     }
     fn replace(&mut self, intent: Intent) -> Result<()> {
+        let ik_example = matches!(&intent, Intent::IkExample);
         match intent {
             Intent::Open => {
                 if let Some(path) = rfd::FileDialog::new()
@@ -389,15 +490,22 @@ impl Editor {
                 self.session
                     .replace(example::project(), example::selection(), None, false)?
             }
-            Intent::New(name, character, w, h) => self.session.replace(
-                Project::new(&name, Character::new(&character, w, h)?)?,
-                Selection::default(),
-                None,
-                true,
-            )?,
+            Intent::New(name, character, w, h, palette) => {
+                let mut p = Project::new(&name, Character::new(&character, w, h)?)?;
+                p.palette = crate::palettes::lookup(&[], &palette)?.colors;
+                self.session.replace(p, Selection::default(), None, true)?;
+            }
         }
         self.board = Default::default();
-        self.session.workspace = Workspace::default();
+        if !ik_example {
+            let bindings = self.session.workspace.bindings.clone();
+            self.session.workspace = Workspace {
+                bindings,
+                ..Default::default()
+            };
+        }
+        self.library_state = Default::default();
+        self.swatches = Default::default();
         self.after_edit();
         Ok(())
     }
@@ -435,17 +543,18 @@ impl Editor {
             }
         }
     }
-    pub(super) fn import(&mut self) {
+    pub(super) fn import_into(&mut self, folder: Option<u32>) {
         let Some(path) = rfd::FileDialog::new()
-            .set_title("Importar personaje PNG")
+            .set_title("Importar sprite PNG")
             .add_filter("PNG", &["png"])
             .pick_file()
         else {
             return;
         };
-        match storage::import_png(&path)
-            .and_then(|c| self.session.import(self.session.selection(), c))
-        {
+        match storage::import_png(&path).and_then(|mut c| {
+            c.folder = folder;
+            self.session.import(self.session.selection(), c)
+        }) {
             Ok(()) => {
                 self.board = Default::default();
                 self.after_edit();
@@ -454,15 +563,53 @@ impl Editor {
         }
     }
     fn submit_form(&mut self, f: &Form, ctx: &Context) -> Result<()> {
-        let s = self.session.selection();
+        let s = f.target;
         let op = match f.kind {
+            Kind::CanvasDefault => Edit::SetCanvasDefault {
+                width: f.w,
+                height: f.h,
+            },
             Kind::New => {
                 name(&f.name)?;
                 Character::new(&f.character, f.w, f.h)?;
-                self.request_replace(Intent::New(f.name.clone(), f.character.clone(), f.w, f.h));
+                self.request_replace(Intent::New(
+                    f.name.clone(),
+                    f.character.clone(),
+                    f.w,
+                    f.h,
+                    f.palette.clone(),
+                ));
                 return Ok(());
             }
-            Kind::Character => Edit::AddCharacter {
+            Kind::Folder => Edit::SetFolder {
+                id: None,
+                parent: f.folder,
+                name: f.name.clone(),
+            },
+            Kind::RenameFolder => Edit::SetFolder {
+                id: f.folder,
+                parent: self
+                    .session
+                    .project()
+                    .folders
+                    .iter()
+                    .find(|v| Some(v.id) == f.folder)
+                    .and_then(|v| v.parent),
+                name: f.name.clone(),
+            },
+            Kind::RemoveFolder => Edit::RemoveFolder {
+                id: f.folder.ok_or("Elegí una carpeta.")?,
+            },
+            Kind::Group | Kind::RenameGroup => Edit::SetPaletteGroup {
+                original: if f.kind == Kind::RenameGroup {
+                    f.group.clone()
+                } else {
+                    None
+                },
+                name: f.name.clone(),
+            },
+            Kind::Character => Edit::CreateSprite {
+                folder: f.folder,
                 name: f.name.clone(),
                 width: f.w,
                 height: f.h,
@@ -538,11 +685,24 @@ impl Editor {
             Kind::Color => {
                 rgb(&f.name)?;
                 if f.add_color {
-                    self.session.edit(
-                        s,
-                        Edit::AddSwatch {
+                    let mut ops = vec![Edit::AddSwatch {
+                        color: f.name.clone(),
+                    }];
+                    if f.group.is_some() {
+                        ops.push(Edit::MoveSwatch {
                             color: f.name.clone(),
-                        },
+                            group: f.group.clone(),
+                            before: None,
+                        });
+                    }
+                    self.session.batch(
+                        ops.into_iter()
+                            .map(|operation| crate::edit::Step {
+                                selection: Some(s),
+                                bone: None,
+                                operation,
+                            })
+                            .collect(),
                     )?;
                 }
                 self.session.workspace.color = f.name.to_ascii_uppercase();
@@ -577,13 +737,32 @@ impl Editor {
             Kind::Replace => return Ok(()),
         };
         self.session.edit(s, op)?;
+        if f.kind == Kind::Folder
+            && let Some(id) = self
+                .session
+                .project()
+                .folders
+                .iter()
+                .find(|v| v.parent == f.folder && v.name == f.name.trim())
+                .map(|v| v.id)
+        {
+            self.reveal_folder(Some(id));
+            self.library_state.focus = Some(Some(id));
+        }
+        if matches!(f.kind, Kind::Group | Kind::RenameGroup) {
+            self.swatches.active = Some(f.name.trim().into());
+        }
+        if f.kind == Kind::Character {
+            self.library_state.focus = None;
+            self.reveal_folder(f.folder);
+        }
         if f.kind == Kind::Tag {
             self.session.workspace.active_tag = Some(f.name.trim().to_string());
         }
         self.session.workspace.region = None;
         self.after_edit();
-        if matches!(f.kind, Kind::Clip | Kind::Character) {
-            self.session.workspace.tab = Tab::Animation;
+        if f.kind == Kind::Character {
+            self.session.workspace.tab = Tab::Drawing;
         }
         Ok(())
     }
@@ -599,6 +778,10 @@ impl Editor {
         let Some(mut f) = self.form.take() else {
             return;
         };
+        if f.revision != self.session.revision() {
+            self.note("El proyecto cambió. Volvé a abrir la acción sobre su destino.");
+            return;
+        }
         let mut submit = false;
         let mut close = false;
         let mut discard = false;
@@ -608,9 +791,10 @@ impl Editor {
         let modal = Modal::new(Id::new("dialogo-pixel")).frame(panel).show(ctx, |ui| {
             ui.set_width(if f.kind == Kind::Keys { 440. } else { 348. });
             txt(ui, f.kind.title(), bold(21.), TEXT);
+            if let Some(dest)=f.destination(self.session.project()){ui.add(Label::new(RichText::new(dest).font(body(13.)).color(AMBER)).wrap());}
             ui.add_space(8.);
             if matches!(f.kind, Kind::New | Kind::Character | Kind::Clip | Kind::Layer
-                    | Kind::RenameProject | Kind::RenameCharacter | Kind::CopyCharacter
+                    | Kind::Folder | Kind::RenameFolder | Kind::Group | Kind::RenameGroup | Kind::RenameProject | Kind::RenameCharacter | Kind::CopyCharacter
                     | Kind::RenameClip | Kind::CopyClip | Kind::RenameLayer | Kind::Tag | Kind::Palette) {
                 let label = if f.kind == Kind::New { "Proyecto" } else { "Nombre" };
                 txt(ui, label, body(12.), MUTED);
@@ -620,10 +804,13 @@ impl Editor {
                 }
             }
             if f.kind == Kind::New {
-                txt(ui, "Primer personaje", body(12.), MUTED);
+                txt(ui, "Primer sprite", body(12.), MUTED);
                 ui.add(TextEdit::singleline(&mut f.character).desired_width(f32::INFINITY).char_limit(64));
             }
-            if matches!(f.kind, Kind::New | Kind::Character) {
+            if matches!(f.kind, Kind::New | Kind::Character | Kind::CanvasDefault) {
+                ComboBox::from_label("Tamaño del lienzo").selected_text(if f.w==f.h && CANVAS_PRESETS.contains(&f.w){format!("{} × {} px",f.w,f.h)}else{"Personalizado".into()}).show_ui(ui,|ui|{
+                    for n in CANVAS_PRESETS{if ui.selectable_label(f.w==n&&f.h==n,format!("{n} × {n} px")).clicked(){f.w=n;f.h=n;}}
+                });
                 ui.horizontal(|ui| {
                     ui.label("Ancho");
                     ui.add(DragValue::new(&mut f.w).range(1..=128).suffix(" px"));
@@ -633,9 +820,11 @@ impl Editor {
                 });
             }
             match f.kind {
+                Kind::New=>{ComboBox::from_label("Paleta inicial").selected_text(&f.palette).show_ui(ui,|ui|{for &(n,_) in crate::palettes::PRESETS{ui.selectable_value(&mut f.palette,n.to_owned(),n);}});}
+                Kind::RemoveFolder=>{ui.label(format!("Los sprites y subcarpetas de «{}» pasarán a la carpeta superior.",f.name));}
                 Kind::Clip | Kind::Rate => f.timing_controls(ui),
                 Kind::Tag=>{
-                    let s=self.session.selection();
+                    let s=f.target;
                     let length=s.clip.map_or(1,|i|self.session.project().characters[s.character].clips[i].frames.len());
                     ui.horizontal(|ui|{
                         ui.label("Desde");ui.add(DragValue::new(&mut f.tag_from).range(1..=length));
@@ -644,7 +833,7 @@ impl Editor {
                     });
                 }
                 Kind::Effects=>{
-                    let s=self.session.selection();
+                    let s=f.target;
                     let mut c=self.session.project().characters[s.character].clone();
                     let e=&mut f.effects;
                     ComboBox::from_id_salt("mezcla").selected_text(e.blend.label()).show_ui(ui,|ui|{
@@ -674,12 +863,15 @@ impl Editor {
                         ui.add(TextEdit::singleline(&mut f.name).char_limit(7).desired_width(104.));
                     });
                     ui.checkbox(&mut f.add_color, "Añadir a la paleta del proyecto");
+                    if f.add_color&&!self.session.project().palette_groups.is_empty(){ComboBox::from_label("Categoría").selected_text(f.group.as_deref().unwrap_or("Sin categoría")).show_ui(ui,|ui|{
+                        ui.selectable_value(&mut f.group,None,"Sin categoría");for g in &self.session.project().palette_groups{ui.selectable_value(&mut f.group,Some(g.name.clone()),&g.name);}
+                    });}
                 }
                 Kind::Export => {
                     if self.session.selection().clip.is_some() {
                         ui.radio_value(&mut f.scope, Scope::Clip, "Animación actual");
                     }
-                    ui.radio_value(&mut f.scope, Scope::Character, "Todas las animaciones del personaje");
+                    ui.radio_value(&mut f.scope, Scope::Character, "Todas las animaciones del sprite");
                     ui.radio_value(&mut f.scope, Scope::Frame, "Solo el cuadro actual");
                     ui.horizontal(|ui| {
                         ui.label("Columnas del atlas");
@@ -712,7 +904,7 @@ impl Editor {
                     Kind::Connect => "Copiar configuración",
                     Kind::Replace => "Guardar",
                     Kind::New => "Crear proyecto",
-                    Kind::Character => "Crear personaje",
+                    Kind::Character => "Crear sprite",
                     Kind::Clip => "Crear animación",
                     Kind::Keys => "Guardar atajos",
                     Kind::Rate => "Aplicar",

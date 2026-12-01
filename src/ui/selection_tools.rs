@@ -293,37 +293,3 @@ fn shape_tip(shape: Shape, tool: Tool) -> &'static str {
         _ => "Rodear a mano alzada.",
     }
 }
-pub(super) fn draw_contour(pen: &Painter, rect: Rect, scale: f32, mask: &Area, w: u32, h: u32) {
-    let Some([left, top, width, height]) = mask.bounds() else {
-        return;
-    };
-    let mut lines = Vec::new();
-    let mut edge = |x: u32, y: u32, dx: f32, dy: f32| {
-        let a = rect.min + vec2(x as f32 * scale, y as f32 * scale);
-        lines.push([a, a + vec2(dx, dy) * scale]);
-    };
-    for y in top..top + height {
-        for x in left..left + width {
-            if !mask.has(x, y) {
-                continue;
-            }
-            if x == 0 || !mask.has(x - 1, y) {
-                edge(x, y, 0., 1.);
-            }
-            if y == 0 || !mask.has(x, y - 1) {
-                edge(x, y, 1., 0.);
-            }
-            if x + 1 == w || !mask.has(x + 1, y) {
-                edge(x + 1, y, 0., 1.);
-            }
-            if y + 1 == h || !mask.has(x, y + 1) {
-                edge(x, y + 1, 1., 0.);
-            }
-        }
-    }
-    for (thick, col) in [(2.5_f32, DARK), (1.0_f32, AMBER)] {
-        for &line in &lines {
-            pen.line_segment(line, Stroke::new(thick, col));
-        }
-    }
-}

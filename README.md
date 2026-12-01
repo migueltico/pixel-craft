@@ -1,6 +1,6 @@
 <h1 align="center"><img src="icons/icon.png" width="40" height="40" alt=""> Pixel Craft</h1>
 
-<p align="center">Editor de pixel art en Rust para dibujar personajes, animarlos cuadro a cuadro y llevarlos a tu juego.</p>
+<p align="center">Editor de pixel art en Rust para dibujar sprites, animarlos cuadro a cuadro y llevarlos a tu juego.</p>
 
 <p align="center">
   <strong><a href="https://github.com/migueltico/pixel-craft/releases/latest/download/Pixel-Craft-Windows-x64.zip">Descargar para Windows x64</a></strong>
@@ -8,20 +8,22 @@
   &nbsp;·&nbsp; <a href="docs/diseno.md">Diseño del editor</a>
 </p>
 
-![Pixel Craft con el zorro Lumbre en el lienzo, los personajes a la izquierda y la caminata en la línea de tiempo](docs/editor.png)
+![Pixel Craft con el zorro Lumbre en el lienzo, los sprites a la izquierda y la caminata en la línea de tiempo](docs/editor.png)
 
 ## Probá la caminata de Lumbre
 
 <img align="right" src="docs/caminata.png" width="144" height="144" alt="Lumbre camina en un bucle de cuatro cuadros">
 
-1. Extraé el ZIP y abrí **Pixel Craft.exe**. El proyecto de ejemplo **Bosque de Ámbar** trae tres personajes editables. Podés volver a él desde **Archivo → Abrir ejemplo**.
-2. En la biblioteca, elegí **Lumbre → Caminata** y tocá **Espacio**. La animación que ves aquí usa los mismos cuatro cuadros del editor. Cada uno dura 125 ms y el paso completo dura medio segundo.
+1. Extraé el ZIP y abrí **Pixel Craft.exe**. El proyecto de ejemplo **Bosque de Ámbar** trae tres sprites editables. Podés volver a él desde **Archivo → Abrir ejemplo**.
+2. En la biblioteca, elegí **Fauna → Lumbre → Caminata** y tocá **Espacio**. La animación que ves aquí usa los mismos cuatro cuadros del editor. Cada uno dura 125 ms y el paso completo dura medio segundo.
 3. Pausá con **Espacio**, elegí el segundo cuadro y pulsá **O**. La piel de cebolla te deja ver dónde estaba la pata en la pose anterior mientras dibujás la siguiente.
 4. Para probar otra marcha, elegí la **pose base** de Lumbre y usá **Crear animación**. La nueva secuencia tiene sus propios cuadros. Podés volver a la caminata original desde la biblioteca.
 
 ## El espacio de trabajo
 
-La **Biblioteca** muestra cada personaje como una rama. Desplegala para abrir su **Pose base** y sus animaciones. El menú **Añadir** crea personajes y animaciones e importa sprites. **Archivo** reúne Nuevo, Abrir, Guardar y Renombrar. A su derecha aparece el nombre del proyecto abierto.
+En **Biblioteca**, el **+** del proyecto o de una carpeta crea ahí un sprite, importa un PNG o añade una subcarpeta. El **+** de un sprite crea una animación a partir de su **Pose base**. También podés usar el clic derecho sobre la fila. Cada diálogo muestra su destino. Por ejemplo, **Mi granja / Cultivos / Tomate** al crear una animación para Tomate.
+
+El encabezado del lienzo muestra el sprite y su pose o animación. Abajo figuran la capa activa y el número de cuadro. Arrastrá sprites entre carpetas, animaciones entre filas y capas por su nombre en el inspector o en la línea de tiempo.
 
 La barra sobre el lienzo cambia con la herramienta. Con el **selector mágico (W)** elegí **Lazo mágico** y **Sumar** o **Restar** antes de rodear los píxeles. En ventanas estrechas, la forma se elige en el desplegable de la misma barra. **Opciones** reúne las acciones sobre la selección.
 
@@ -35,13 +37,19 @@ El **Inspector** tiene vistas de **Capas**, **Animación**, **Cebolla** y **Hues
 | Clic derecho y arrastrar | Borrar al dibujar. Con **Huesos (K)**, un clic derecho sobre un tramo permite insertar una articulación. |
 | Ctrl + clic derecho | Tomar el color visible y seguir con la herramienta anterior |
 | Mayús + clic izquierdo y arrastrar | Trazar una línea entre dos puntos |
-| Clic central y arrastrar | Desplazar el lienzo ampliado |
+| Clic central y arrastrar | Desplazar el lienzo en cualquier nivel de zoom |
 
 **F1 → Ratón** permite reasignar los botones y sus modificadores. **Guardar atajos** conserva esa configuración entre proyectos. Al dejar el puntero sobre una herramienta ves su función, su tecla y los gestos asignados.
 
 - **Trazo y formas.** Activá **Píxel perfecto** con el lápiz o la goma de 1 px. Usá **L**, **R** y **U** para líneas, rectángulos y elipses.
 - **Selección y movimiento.** **M** delimita una región. **V** desplaza sus píxeles o el dibujo de la capa si trabajás sin selección.
-- **Color.** El clic izquierdo sobre una muestra elige el color principal y el derecho elige el secundario. **X** los intercambia. **D** crea un degradado con niveles y tramado ajustables. El botón **+** añade una muestra. En **Paletas** podés cambiar de paleta o guardar la tuya en el proyecto.
+- **Color.** El clic izquierdo sobre una muestra elige el color principal y el derecho elige el secundario. **X** los intercambia. **D** crea un degradado con niveles y tramado ajustables. El **+** de **Paleta** añade muestras y categorías. Arrastrá los colores a **Cielo**, **Césped** o las categorías que creés. El banco del proyecto guarda hasta 256 colores por paleta. El divisor sobre la paleta ajusta su altura.
+
+## Dibujar tiles y simetrías
+
+En **Lienzo → Mosaico** elegí **X**, **Y** o **X e Y**. Podés pintar o seleccionar sobre las copias vecinas y atravesar la costura en un solo gesto. El marco naranja delimita el tile que se guarda y exporta. **Espejo** refleja el trazo y **Simetría radial** lo repite en 2, 4 u 8 sectores. Podés desplazar el centro en pasos de medio píxel.
+
+Al crear un proyecto elegí el tamaño inicial y la paleta. Hay lienzos cuadrados de 8, 16, 24, 32, 48, 64, 96 y 128 px. También podés escribir un ancho y un alto distintos. Los sprites nuevos parten del tamaño de ese proyecto. Para cambiarlo, abrí el menú de la raíz y elegí **Tamaño para sprites nuevos**.
 
 ## Seleccionar y aplicar un degradado
 
@@ -52,7 +60,9 @@ El **Inspector** tiene vistas de **Capas**, **Animación**, **Cebolla** y **Hues
 | **Selector mágico (W)** | Elegí **Marco**, **Elipse** o **Lazo mágico** sobre el lienzo y rodeá la zona. Solo se seleccionan los píxeles pintados, incluso si están separados. Los huecos transparentes quedan libres. |
 | **Selección por color (C)** | Tocá una muestra en el lienzo y ajustá la tolerancia con la rueda o el deslizador. **Acumular muestras** añade más colores. Podés limitar la búsqueda a la selección anterior. |
 
-Para sombrear un ojo, rodealo con **Q**, elegí **Opciones → Solo pintados** si querés respetar sus huecos, y pulsá **D**. Arrastrá en la dirección de la luz. El borde naranja marca los píxeles que pueden cambiar. **Sumar**, **Restar** e **Intersecar** permiten afinar la selección. **Esc** la quita.
+Para sombrear un ojo, rodealo con **Q**, elegí **Opciones → Solo pintados** si querés respetar sus huecos, y pulsá **D**. Arrastrá en la dirección de la luz. El contorno animado blanco y negro recorre las islas seleccionadas y sus huecos. **Sumar**, **Restar** e **Intersecar** permiten afinar la selección. **Esc** la quita.
+
+![Contorno animado de la selección sobre la pata de Lumbre](docs/seleccion.gif)
 
 ## Esqueletos e IK
 
@@ -61,8 +71,8 @@ Abrí **Archivo → Abrir ejemplo de IK** para probar la pata articulada de Lumb
 ### Trazar y ajustar una cadena
 
 1. En **Editar esqueleto**, hacé clic donde nace el hueso y luego en la rodilla, el tobillo y la punta del pie. También podés arrastrar desde el origen hasta la primera articulación y continuar con clics.
-2. **Enter** confirma todos los tramos en una sola operación. **Retroceso** quita el último punto y **Esc** descarta el trazo. Podés darles un nombre antes de terminar.
-3. Arrastrá un punto para corregirlo. Los tramos que comparten esa articulación continúan unidos y los extremos restantes conservan su lugar. Los dibujos de las poses guardadas se conservan.
+2. **Enter** o **Esc** guarda los tramos en los que ya hiciste clic y quita la prolongación que sigue al puntero. **Retroceso** quita el último punto. **Descartar trazo** abandona toda la cadena en curso. Podés darles un nombre antes de terminar.
+3. Hacé clic en un extremo para resaltarlo. Arrastralo o ajustá sus coordenadas **X** e **Y** en el inspector. Los tramos que comparten esa articulación continúan unidos y los extremos restantes conservan su lugar. Los dibujos de las poses guardadas se conservan.
 4. Elegí un tramo y pulsá **Continuar** para crear una rama desde su punta. Para insertar una articulación entre dos puntos existentes, hacé clic derecho sobre el tramo. **Propiedades del hueso** permite renombrarlo, cambiar su padre o ajustar la influencia de la unión.
 
 ![Edición del esqueleto de Lumbre con el tramo y sus píxeles vinculados en el inspector](docs/esqueleto-edicion.png)
@@ -70,14 +80,14 @@ Abrí **Archivo → Abrir ejemplo de IK** para probar la pata articulada de Lumb
 ### Decidir qué píxeles mover
 
 - **Selección exacta**. Seleccioná el hueso y pulsá **Elegir con lazo**. Rodeá los píxeles de la capa y pulsá **Vincular selección**. También podés dibujar la máscara con cualquier selector antes de pulsar **K**. El vínculo reemplaza el grupo del hueso en el cuadro activo. **Mostrar vínculo** resalta sus píxeles y muestra cuántos tiene.
-- **Área del hueso**. Ajustá **Alcance px** para ver la franja alrededor de todo el tramo y pulsá **Vincular área**. El alcance decide qué píxeles se capturan. **Influencia px** decide cómo se doblan cerca del pivote.
+- **Área del hueso**. Seleccioná **Origen**, **Punta** o **Tramo**, ajustá los radios y elegí el perfil redondo, recto, cuadrado o elíptico. El contorno naranja muestra los píxeles dentro del perfil. Pulsá **Vincular área**. El alcance decide qué píxeles se capturan. **Influencia px** decide cómo se doblan cerca del pivote.
 - **Una selección para toda la cadena**. Dibujá la máscara antes de crear los tramos. Al pulsar **Enter**, cada píxel pintado de la máscara queda vinculado al tramo más cercano. Así podés seleccionar una pata completa una sola vez.
 
 ### Posar y retocar
 
 En **Posar**, **Giro (FK)** rota un hueso y sus descendientes. **Objetivo (IK)** dobla la cadena al arrastrar su extremo. El inspector permite ajustar el número de tramos y el sentido de flexión. Arrastrar la raíz traslada el conjunto.
 
-**Aplicar aquí** guarda la pose en el cuadro actual. **+ Cuadro con pose** la guarda en una copia. Podés usar **Retocar con lápiz** para ajustar píxeles de ese hueso en ese cuadro y **Guardar una postura** para reutilizarlos en otra animación del personaje.
+**Aplicar aquí** guarda la pose en el cuadro actual. **+ Cuadro con pose** la guarda en una copia. Podés usar **Retocar con lápiz** para ajustar píxeles de ese hueso en ese cuadro y **Guardar una postura** para reutilizarlos en otra animación del sprite.
 
 ![Lumbre en modo Posar con el control de objetivo IK](docs/esqueleto-ik.png)
 
@@ -101,7 +111,7 @@ En **Posar**, **Giro (FK)** rota un hueso y sus descendientes. **Objetivo (IK)**
 
 ## Llevar los sprites a tu juego
 
-**Guardar** conserva el proyecto editable en un archivo `.pixelcraft`. Con **Exportar** podés sacar un cuadro, un clip o las animaciones de un personaje.
+**Guardar** conserva el proyecto editable en un archivo `.pixelcraft`. Con **Exportar** podés sacar un cuadro, un clip o las animaciones de un sprite.
 
 | Archivo exportado | Uso |
 | --- | --- |

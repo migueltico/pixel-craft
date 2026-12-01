@@ -138,7 +138,7 @@ impl Editor {
             }
             if ui
                 .small_button("Vacío")
-                .on_hover_text("Insertá un cuadro transparente con las capas del personaje.")
+                .on_hover_text("Insertá un cuadro transparente con las capas del sprite.")
                 .clicked()
             {
                 self.add_frame(FrameMode::Blank);

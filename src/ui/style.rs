@@ -157,7 +157,8 @@ pub fn button(ui: &mut Ui, icon: Option<Icon>, label: &str, tip: &str, tone: Ton
     r.on_hover_text(tip)
 }
 pub fn row(ui: &mut Ui, height: f32, selected: bool, name: &str) -> (Rect, Response) {
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    let (rect, r) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
     if selected || r.hovered() || r.has_focus() {
         ui.painter()
             .rect_filled(rect, 2, if selected { SELECTED } else { RAISED });

@@ -50,6 +50,8 @@ assets! {
     Previous => "previous",
     Clip => "clip",
     Base => "base",
+    Folder => "folder",
+    Project => "project",
 }
 impl From<Tool> for Icon {
     fn from(tool: Tool) -> Self {

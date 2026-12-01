@@ -3,15 +3,18 @@ mod bones;
 mod canvas;
 mod forms;
 mod icons;
+mod outline;
 #[cfg(test)]
 mod rig_input_tests;
 use icons::Icon;
+mod drag;
 mod inspector;
 mod layers;
 mod library;
 mod panels;
 mod selection_tools;
 mod style;
+mod swatches;
 mod timeline;
 mod tool_bar;
 use super::{agent, edit::Edit, mcp, pixels, project::*, session::Session, workspace::*};
@@ -97,6 +100,8 @@ pub struct Editor {
     images: SpriteTextures,
     selection_tools: selection_tools::SelectionTools,
     bones: bones::BoneEditor,
+    library_state: library::LibraryState,
+    swatches: swatches::Swatches,
     board: canvas::Board,
     notice: Option<(String, Instant)>,
     preview_frame: usize,
@@ -151,6 +156,8 @@ impl Editor {
             images: Default::default(),
             selection_tools: Default::default(),
             bones: Default::default(),
+            library_state: Default::default(),
+            swatches: Default::default(),
             board: Default::default(),
             notice: note.map(|s| (s, Instant::now())),
             preview_frame: 0,
@@ -185,6 +192,7 @@ impl Editor {
         }
     }
     fn select(&mut self, s: Selection) {
+        self.library_state.focus = None;
         if let Err(e) = self.session.select(s) {
             self.note(e);
             return;

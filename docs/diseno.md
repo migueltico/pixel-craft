@@ -46,7 +46,7 @@ Un grupo se vincula a una capa del personaje. Al dibujar sobre un grupo activo, 
 
 | Resultado | Interacción y estado | Criterio de aceptación |
 | --- | --- | --- |
-| Dibujar una pierna de corrido | Una secuencia de puntos en la capa activa produce un hueso por tramo. Enter confirma toda la cadena. Retroceso quita el último punto y Esc descarta el borrador. Continuar une una rama a la punta seleccionada. | Cuatro puntos producen tres huesos conectados y un paso de deshacer. Cancelar conserva las claves y el dibujo previo. |
+| Dibujar una pierna de corrido | Una secuencia de puntos en la capa activa produce un hueso por tramo. Enter o Esc confirma los tramos ya marcados. Retroceso quita el último punto y Descartar trazo abandona el borrador. Continuar une una rama a la punta seleccionada. | Cuatro puntos producen tres huesos conectados y un paso de deshacer. Cancelar conserva las claves y el dibujo previo. |
 | Ajustar una articulación en reposo | El origen y la punta se arrastran en Editar esqueleto. El origen de un hijo y la punta de su padre representan la misma articulación. | Mover la rodilla ajusta ambos tramos, conserva los otros extremos y mantiene los píxeles de los cuadros ya dibujados. |
 | Identificar y cambiar los píxeles de un hueso | La máscara exacta usa los píxeles pintados de la capa activa, incluidos los grupos discontinuos. El alcance usa la distancia al tramo. El inspector muestra el número de píxeles vinculados y permite resaltarlos. | Reasignar el grupo conserva el aspecto del cuadro. Al posar, un píxel liberado queda en su posición. Deshacer recupera el vínculo anterior. |
 | Posar un cuadro | La barra alterna Editar esqueleto y Posar. El hueso activo y el destino del retoque a lápiz son propiedades independientes. FK e IK comparten la previsualización y la acción de aplicar. | Aplicar en una copia añade un solo cuadro y conserva el original. |
@@ -64,13 +64,13 @@ El radio de influencia pertenece a la unión. Dentro del radio, un peso suave co
 
 La barra situada sobre el lienzo presenta los controles de la herramienta activa. Marco, lazo y selector mágico comparten los modos Nueva, Sumar, Restar e Intersecar. Con Lazo mágico, el contorno dibujado se combina con el alfa de la capa y después con la selección anterior. En una ventana estrecha, las opciones pasan a una segunda fila sobre el lienzo y los controles menos frecuentes se agrupan en un menú. [Barra contextual de Aseprite](https://aseprite.org/docs/context-bar/) · [Selecciones de Krita](https://docs.krita.org/en/user_manual/selections.html)
 
-La biblioteca navega de personaje a pose base y clip. Cada rama puede plegarse. El inspector agrupa las propiedades de la capa, la animación, las referencias de cebolla y el hueso. La barra de herramientas, el inspector, la línea de tiempo y el cliente MCP leen la misma selección del documento. Un cambio de herramienta de dibujo conserva la sección elegida del inspector. [Paneles del editor de Godot](https://docs.godotengine.org/en/stable/getting_started/introduction/first_look_at_the_editor.html) · [Inspector de Godot](https://docs.godotengine.org/en/stable/tutorials/editor/inspector_dock.html)
+La biblioteca navega del proyecto a sus carpetas, sprites, poses base y clips. Cada rama puede plegarse. El inspector agrupa las propiedades de la capa, la animación, las referencias de cebolla y el hueso. La barra de herramientas, el inspector, la línea de tiempo y el cliente MCP leen la misma selección del documento. Un cambio de herramienta de dibujo conserva la sección elegida del inspector. [Paneles del editor de Godot](https://docs.godotengine.org/en/stable/getting_started/introduction/first_look_at_the_editor.html) · [Inspector de Godot](https://docs.godotengine.org/en/stable/tutorials/editor/inspector_dock.html)
 
 ## Entidades y relaciones
 
 | Entidad | Propiedades y reglas | Propietario |
 | --- | --- | --- |
-| Proyecto | Versión del formato, nombre, paleta activa, hasta 32 paletas propias y personajes ordenados. | Archivo `.pixelcraft` |
+| Proyecto | Versión del formato, nombre, carpetas con identificador y padre opcional, tamaño predeterminado para sprites nuevos, paleta activa de hasta 256 muestras, categorías opcionales, hasta 32 paletas propias y sprites ordenados. | Archivo `.pixelcraft` |
 | Personaje | Nombre, ancho y alto fijos en píxeles, capas ordenadas de fondo a frente, una pose base y clips. | Proyecto |
 | Capa | Nombre, visibilidad, opacidad de 0 a 255, mezcla y ajustes de color. Su posición identifica una celda en cada pose del mismo personaje. | Personaje |
 | Clip | Nombre único en el personaje, hasta 32 etiquetas y uno o más fotogramas ordenados. | Personaje |
@@ -115,6 +115,22 @@ En la versión 0.3 se alternó cuatro veces el ojo sobre la caminata de Lumbre y
 En 0.4, las pruebas de entrada recorren los controles visibles del editor con eventos de puntero y teclado. Trazan una cadena, corrigen una unión compartida, crean una rama, descartan un trazo, vinculan un píxel mediante el lazo y aplican una pose en un cuadro nuevo. La comparación RGBA cubre la selección, los píxeles liberados y los dibujos de cuadros anteriores. Otra prueba abre Archivo, renombra el proyecto y vuelve a encontrar los mismos comandos.
 
 Las pruebas funcionales cubren el editor y sus archivos. La facilidad de aprendizaje queda pendiente de una prueba de uso con artistas.
+
+### Organización y dibujo en la versión 0.5
+
+| Resultado | Datos, comportamiento y relaciones | Comprobación |
+| --- | --- | --- |
+| Saber dónde se aplicará una acción | El proyecto contiene carpetas anidadas. El sprite tiene una carpeta opcional y posee la base, las animaciones y la pila de capas. Cada menú parte de su fila y cada diálogo muestra la ruta de su destino. El encabezado identifica sprite y animación, la barra de estado identifica cuadro y capa. | Desde Tomate, usar el + de otro sprite. El diálogo nombra ese otro sprite y al aceptar aparece allí su animación. |
+| Reordenar sin perder trabajo | El arrastre usa la misma operación reversible de biblioteca, inspector, línea de tiempo y MCP. Al trasladar un clip entre sprites del mismo tamaño, el editor reconcilia capas y huesos utilizados. Conserva la composición de ambos sprites y rechaza conflictos de nombres, propiedades u orden antes de aplicar el traslado. | Comparar píxeles, claves, etiquetas y tiempos del clip trasladado y de la pose base. Deshacer y volver a abrir. |
+| Ver exactamente qué está seleccionado | El contorno sigue los lados expuestos de la máscara de píxeles. Conserva islas diagonales independientes y bucles interiores. El renderer reutiliza los contornos mientras la máscara sea la misma y avanza los guiones con el reloj del editor. | Probar las 512 máscaras de 3 × 3 píxeles y fotografiar una misma selección en dos instantes. |
+| Controlar el alcance de una articulación | Cada tramo tiene radio en origen y punta de 0 a 64 px. El perfil interpola el ancho y usa terminaciones redondas, rectas, cuadradas o un perfil elíptico. El inspector indica qué extremo editar. Vincular área emplea la misma prueba geométrica que la visualización. Selección exacta usa la máscara rasterizada. | Capturar más píxeles cerca de una rodilla ancha que en la punta. Subdividir e interpolar el radio de la nueva unión. |
+| Organizar colores por proyecto | Cada categoría referencia colores de la paleta activa. Una muestra puede quedar sin categoría. La paleta guardada incluye sus categorías y orden. Quitar una categoría conserva sus muestras. | Arrastrar un color, guardar la paleta, cambiar a otro banco y recuperar nombres, posiciones y muestras. |
+| Pintar a través de una costura | Mosaico repite la vista en X, Y o ambos. El trazo se rasteriza en coordenadas continuas y regresa a la celda original mediante módulo. Relleno, formas, selección, degradado y píxel perfecto respetan la máscara y los ejes habilitados. Espejo y simetría radial comparten un centro de medio píxel. | Cruzar desde la columna 14 a la 17 en un tile de 16 px. Solo cambian 14, 15, 0 y 1. El archivo exportado conserva un único tile. |
+| Empezar a la escala adecuada | El proyecto guarda las dimensiones de creación. Los presets cuadrados y los campos independientes de ancho y alto comparten el rango 1 a 128 px. El botón central desplaza el lienzo en los dos ejes, incluso al ajustar a ventana. | Crear un proyecto rectangular, crear otro sprite y comprobar el tamaño propuesto. Desplazar el lienzo y volver a centrar. |
+
+El formato 4 abre proyectos de las versiones 1, 2 y 3. Los sprites anteriores aparecen en la raíz y las paletas anteriores aparecen sin categorías. Los huesos que tenían un único alcance lo usan como radio en ambos extremos. Los colores y los dibujos del archivo conservan sus valores.
+
+La vista de mosaico y los ejes de espejo toman como referencia las convenciones del editor de sprites. [Modo mosaico de Aseprite](https://aseprite.org/docs/tiled-mode/) · [Simetría de Aseprite](https://www.aseprite.org/docs/symmetry/)
 
 ### Referencias de diseño
 

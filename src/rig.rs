@@ -1,8 +1,10 @@
 use crate::project::{Cel, Character, Frame, Result, Selection, name, unique};
 use crate::selection::Area;
+mod influence;
 mod split;
 mod structure;
 mod weights;
+pub use influence::{Cap, Influence};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 pub use split::split_bone;
@@ -34,6 +36,8 @@ pub struct Bone {
     pub reach: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claimed: Option<Cel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envelope: Option<Influence>,
     pub tip: [i32; 2],
     pub rest: Stamp,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -316,6 +320,7 @@ pub fn bind(
         reach,
         claimed,
         tip,
+        envelope: None,
         rest: Stamp {
             parent_angle,
             reference: placement,
@@ -749,7 +754,8 @@ pub fn validate(c: &Character) -> Result<usize> {
     let mut names = std::collections::HashSet::new();
     for b in &c.bones {
         crate::skeleton::chain(c, &b.name)?;
-        if b.reach.is_some_and(|r| !(1..=32).contains(&r))
+        if b.envelope.is_some_and(|e| !e.valid())
+            || b.reach.is_some_and(|r| !(1..=32).contains(&r))
             || b.claimed.as_ref().is_some_and(|cel| cel.0.len() != size)
             || b.radius > 32
             || c.bones.len() > 64
@@ -813,6 +819,7 @@ mod influence_tests {
         };
         let mut b = Bone {
             name: "Pie".into(),
+            envelope: None,
             layer: 0,
             parent: Some("Pierna".into()),
             radius: 6,

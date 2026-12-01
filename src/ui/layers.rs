@@ -5,7 +5,7 @@ use super::*;
 impl Editor {
     pub(super) fn layer_properties(&mut self, ui: &mut Ui, c: &Character, s: Selection) {
         ui.horizontal(|ui| {
-            line_title(ui, "Capas del personaje");
+            line_title(ui, "Capas del sprite");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if icon(ui, Icon::Plus, "Añadir capa", false).clicked() {
                     self.begin(Kind::Layer);
@@ -18,9 +18,9 @@ impl Editor {
                 ui.push_id(("capa", index), |ui| {
                     ui.horizontal(|ui| {
                         let tip = if layer.visible {
-                            "Ocultar esta capa en todos los cuadros del personaje"
+                            "Ocultar esta capa en todos los cuadros del sprite"
                         } else {
-                            "Mostrar esta capa en todos los cuadros del personaje"
+                            "Mostrar esta capa en todos los cuadros del sprite"
                         };
                         if icon(
                             ui,
@@ -48,6 +48,7 @@ impl Editor {
                             body(13.),
                             if layer.visible { TEXT } else { MUTED },
                         );
+                        self.layer_drag(ui, &response, s, index);
                         if response.clicked() {
                             self.select(Selection { layer: index, ..s });
                         }
@@ -81,7 +82,7 @@ impl Editor {
                                 .map(|percent| percent * 255. / 100.)
                         }),
                 )
-                .on_hover_text("Transparencia de esta capa en todo el personaje.")
+                .on_hover_text("Transparencia de esta capa en todo el sprite.")
                 .changed()
             {
                 self.edit(Edit::SetLayer {
@@ -106,6 +107,8 @@ impl Editor {
     }
     fn layer_actions(&mut self, ui: &mut Ui, c: &Character, target: Selection) {
         let layer = target.layer;
+        ui.strong(format!("{} / {}", c.name, c.layers[layer].name));
+        ui.separator();
         if ui.button("Renombrar capa…").clicked() {
             ui.close_menu();
             self.select(target);

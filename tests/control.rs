@@ -267,7 +267,7 @@ fn agent_controls_layer_effects_palettes_tags_and_precise_exposures() {
     let file = dir.path().join("taller.pixelcraft");
     agent.call("save_project", json!({"path":file}));
     agent.call("open_project", json!({"path":file}));
-    assert_eq!(agent.data("project_info", json!({}))["version"], 3);
+    assert_eq!(agent.data("project_info", json!({}))["version"], 4);
 }
 
 #[test]
@@ -771,4 +771,58 @@ fn reparenting_attaches_the_rest_joint_and_rebinding_preserves_translucent_overl
     let b = &info["characters"][0]["bones"];
     assert_eq!(b[1]["pivot"], b[0]["tip"]);
     assert_eq!(b[1]["tip"], json!([5, 7]));
+}
+#[test]
+fn folders_palette_groups_and_rigged_clips_survive_move_undo_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut api = Client::start(dir.path(), false);
+    api.call("new_project",json!({"name":"Mi granja","sprite":"Tomate","width":16,"height":12,"palette":"Atelier · 64","discard_unsaved":true}));
+    let init = api.data("project_info", json!({}));
+    assert_eq!(init["canvas_default"], json!([16, 12]));
+    assert_eq!(init["palette"].as_array().unwrap().len(), 64);
+    let swatch = init["palette"][1].clone();
+    api.call("apply_edits",json!({"steps":[
+        {"operation":{"type":"set_folder","name":"Cultivos"}},{"operation":{"type":"set_folder","name":"Hortalizas","parent":1}},
+        {"operation":{"type":"move_sprite","folder":2}},{"operation":{"type":"set_palette_group","name":"Cielo"}},
+        {"operation":{"type":"move_swatch","color":swatch,"group":"Cielo"}},{"operation":{"type":"save_palette","name":"Granja"}},
+        {"operation":{"type":"add_clip","name":"Crecer"}},{"operation":{"type":"add_layer","name":"Tallo"}},
+        {"operation":{"type":"paint","tool":"line","size":1,"color":"#BB6820","points":[[2,4],[11,4]]}},
+        {"operation":{"type":"create_bone_chain","points":[[2,4],[11,4]],"names":["Hoja"],"envelope":{"head":4,"tip":1,"cap":"flat"}}},
+        {"operation":{"type":"pose_bone","name":"Hoja","placement":{"pivot":[2,4],"angle":25},"new_frame":true}},
+        {"operation":{"type":"create_sprite","name":"Brote","width":16,"height":12,"folder":1}}
+    ]}));
+    let src = json!({"character":0,"clip":0,"frame":1,"layer":1});
+    let raster =
+        api.data("read_frame", json!({"selection":src,"include_rgba":true}))["rgba"].clone();
+    let rejected = api.raw(
+        "apply_edits",
+        json!({"steps":[{"operation":{"type":"set_folder","id":1,"parent":2,"name":"Cultivos"}}]}),
+    );
+    assert_eq!(rejected["isError"], true);
+    api.call(
+        "apply_edits",
+        json!({"steps":[{"selection":src,"operation":{"type":"move_clip","sprite":1}}]}),
+    );
+    let moved = api.data("project_info", json!({}));
+    assert_eq!(moved["context"]["sprite"], "Brote");
+    assert_eq!(moved["context"]["folders"], json!(["Cultivos"]));
+    assert_eq!(moved["context"]["layer"], "Tallo");
+    assert_eq!(moved["characters"][0]["clips"].as_array().unwrap().len(), 0);
+    assert_eq!(moved["characters"][1]["bones"][0]["envelope"]["head"], 4);
+    assert_eq!(
+        api.data("read_frame", json!({"include_rgba":true}))["rgba"],
+        raster
+    );
+    api.call("history", json!({"redo":false}));
+    let undone = api.data("project_info", json!({}));
+    assert_eq!(undone["characters"][0]["clips"][0]["name"], "Crecer");
+    api.call("history", json!({"redo":true}));
+    api.call("apply_edits",json!({"steps":[{"operation":{"type":"use_palette","name":"Brasa"}},{"operation":{"type":"use_palette","name":"Granja"}}]}));
+    let file = dir.path().join("cultivo.pixelcraft");
+    api.call("save_project", json!({"path":file}));
+    api.call("open_project", json!({"path":file}));
+    let project = api.data("project_info", json!({}));
+    assert_eq!(project["palette_groups"][0]["colors"], json!([swatch]));
+    assert_eq!(project["characters"][0]["folder"], 2);
+    assert_eq!(project["characters"][1]["clips"][0]["frame_count"], 2);
 }

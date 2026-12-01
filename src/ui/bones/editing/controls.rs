@@ -54,14 +54,14 @@ impl Editor {
                     self.bones.structure.points.len() >= 2,
                     Button::new("Terminar ↵"),
                 )
-                .on_hover_text("Confirmar toda la cadena (Enter).")
+                .on_hover_text("Guardar los tramos ya marcados (Enter o Esc).")
                 .clicked()
             {
                 self.finish_chain();
             }
             if ui
-                .button("Cancelar")
-                .on_hover_text("Descartar la cadena que estás trazando (Esc).")
+                .button("Descartar trazo")
+                .on_hover_text("Descartar todos los puntos de la cadena en curso.")
                 .clicked()
             {
                 self.bones.structure.clear();
@@ -133,6 +133,7 @@ impl Editor {
         });
         if selected != old {
             self.session.workspace.active_bone = selected;
+            self.session.workspace.active_joint = None;
             self.sync_bones(c, s);
         }
     }
@@ -158,14 +159,55 @@ impl Editor {
                 "Marcá el origen y luego cada articulación.".into()
             } else {
                 format!(
-                    "{} puntos · Enter termina la cadena",
+                    "{} puntos · Enter o Esc para terminar",
                     self.bones.structure.points.len()
                 )
             });
             ui.add_space(5.);
         }
+        if !drawing
+            && let Some(active) = self.bones.active.clone()
+            && let Ok(b) = crate::rig::find(c, s.layer, &active)
+        {
+            ui.horizontal_wrapped(|ui| {
+                for (j, l) in [
+                    (None, "Tramo"),
+                    (Some(Joint::Head), "Origen"),
+                    (Some(Joint::Tip), "Punta"),
+                ] {
+                    ui.selectable_value(&mut self.session.workspace.active_joint, j, l)
+                        .on_hover_text("Elegir el elemento para editar.");
+                }
+            });
+            if let Some(j) = self.session.workspace.active_joint {
+                let mut xy = if j == Joint::Head {
+                    crate::skeleton::rest_head(c, b)
+                } else {
+                    b.tip
+                };
+                ui.horizontal(|ui| {
+                    let x = ui.add(
+                        DragValue::new(&mut xy[0])
+                            .range(0..=c.width as i32 - 1)
+                            .prefix("X "),
+                    );
+                    let y = ui.add(
+                        DragValue::new(&mut xy[1])
+                            .range(0..=c.height as i32 - 1)
+                            .prefix("Y "),
+                    );
+                    if x.changed() || y.changed() {
+                        self.edit(Edit::MoveBoneJoint {
+                            name: active.clone(),
+                            joint: j,
+                            to: xy,
+                        });
+                    }
+                });
+            }
+        }
         line_title(ui, "Vínculo de píxeles");
-        self.capture_controls(ui);
+        self.capture_controls(ui, !drawing && self.bones.active.is_some());
         let active = self.bones.active.clone();
         if !self.bones.capture_area {
             let count = self

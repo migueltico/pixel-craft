@@ -85,6 +85,21 @@ impl Editor {
             self.bones.structure.picking = false;
         }
     }
+    pub(in crate::ui) fn bone_cursor(&self, c: &Character, s: Selection, p: Point) -> CursorIcon {
+        if matches!(self.bones.structure.pointer, Some(Pointer::Move { .. }))
+            || self.bones.drag.is_some()
+        {
+            return CursorIcon::Grabbing;
+        }
+        if self.bones.structure.drawing() {
+            return CursorIcon::Crosshair;
+        }
+        match self.bone_hit(c, s, p, self.session.workspace.rig_mode == RigMode::Pose) {
+            Some((_, Some(_))) => CursorIcon::Grab,
+            Some((_, None)) => CursorIcon::PointingHand,
+            None => CursorIcon::Crosshair,
+        }
+    }
     pub(super) fn bone_hit(
         &self,
         c: &Character,
@@ -144,6 +159,7 @@ impl Editor {
             && let Some((name, joint)) = self.bone_hit(c, s, p, false)
         {
             self.session.workspace.active_bone = Some(name.clone());
+            self.session.workspace.active_joint = joint;
             self.sync_bones(c, s);
             if let Some(joint) = joint {
                 let b = rig::find(c, s.layer, &name).unwrap();
@@ -197,6 +213,7 @@ impl Editor {
     fn start_chain(&mut self, parent: Option<(&str, Point)>) {
         self.bones.structure.clear();
         self.bones.structure.armed = true;
+        self.session.workspace.active_joint = None;
         if self.bones.active.is_some() {
             self.bones.name.clear();
         }
@@ -242,6 +259,7 @@ impl Editor {
         let last = names.last().unwrap().clone();
         let chain = Chain {
             names,
+            envelope: self.bones.capture_area.then_some(self.bones.envelope),
             points: d.points.clone(),
             parent: d.parent.clone(),
             area: (!self.bones.capture_area)
@@ -255,6 +273,7 @@ impl Editor {
                 self.bones.structure.clear();
                 self.bones.name.clear();
                 self.session.workspace.active_bone = Some(last);
+                self.session.workspace.active_joint = Some(Joint::Tip);
                 self.session.workspace.edit_bone = None;
                 self.after_edit();
                 true
@@ -281,11 +300,13 @@ impl Editor {
             return false;
         }
         match key {
-            Key::Enter => {
-                self.finish_chain();
-            }
-            Key::Escape => {
-                self.bones.structure.clear();
+            Key::Enter | Key::Escape => {
+                self.bones.structure.cancel_pointer();
+                if self.bones.structure.points.len() >= 2 {
+                    self.finish_chain();
+                } else {
+                    self.bones.structure.clear();
+                }
                 self.board.reset_gesture();
             }
             Key::Backspace => {
@@ -309,6 +330,7 @@ impl Editor {
             self.session.selection(),
             Edit::AssignBone {
                 name: name.into(),
+                envelope: self.bones.capture_area.then_some(self.bones.envelope),
                 area,
                 reach,
             },
@@ -387,7 +409,7 @@ impl Editor {
                     && c.layers[b.layer].visible
                     && (Some(&b.name) == self.bones.active.as_ref()) == selected
             }) {
-                let (mut a, mut z) = (b.rest.reference.pivot, b.tip);
+                let (mut a, mut z) = (crate::skeleton::rest_head(c, b), b.tip);
                 if let Some(Pointer::Move {
                     name, joint, to, ..
                 }) = &d.pointer
@@ -402,17 +424,26 @@ impl Editor {
                     }
                 }
                 if selected && self.bones.capture_area && !d.drawing() {
-                    super::super::bone_binding::capsule(
+                    super::super::bone_binding::influence(
                         pen,
-                        pos(a),
-                        pos(z),
-                        f32::from(self.bones.reach) * scale,
+                        rect,
+                        scale,
+                        c,
+                        a,
+                        z,
+                        self.bones.envelope,
                     );
                 }
                 segment(a, z, selected, b.parent.is_none());
+                if selected && let Some(joint) = self.session.workspace.active_joint {
+                    let p = pos(if joint == Joint::Head { a } else { z });
+                    pen.circle_filled(p, 5.0, Color32::from_rgb(255, 232, 166));
+                    pen.circle_stroke(p, 8., Stroke::new(1.5_f32, TEXT));
+                }
             }
         }
         let mut points = d.points.clone();
+        let fixed = points.len();
         if let Some(Pointer::Place { start, now }) = d.pointer {
             if points.is_empty() {
                 points.push(start);
@@ -426,14 +457,26 @@ impl Editor {
         }
         for (i, pair) in points.windows(2).enumerate() {
             if self.bones.capture_area {
-                super::super::bone_binding::capsule(
+                super::super::bone_binding::influence(
                     pen,
-                    pos(pair[0]),
-                    pos(pair[1]),
-                    f32::from(self.bones.reach) * scale,
+                    rect,
+                    scale,
+                    c,
+                    pair[0],
+                    pair[1],
+                    self.bones.envelope,
                 );
             }
-            segment(pair[0], pair[1], true, i == 0 && d.parent.is_none());
+            if i + 1 >= fixed {
+                pen.add(Shape::dashed_line(
+                    &[pos(pair[0]), pos(pair[1])],
+                    Stroke::new(1.5_f32, AMBER),
+                    5.,
+                    4.,
+                ));
+            } else {
+                segment(pair[0], pair[1], true, i == 0 && d.parent.is_none());
+            }
         }
         if let Some(&p) = d.points.last() {
             pen.circle_stroke(pos(p), 7., Stroke::new(1.0_f32, TEXT));

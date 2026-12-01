@@ -13,6 +13,7 @@ pub(super) struct BoneEditor {
     pub(super) split: Option<super::bone_binding::SplitDialog>,
     pub(super) capture_area: bool,
     pub(super) reach: u8,
+    pub(super) envelope: rig::Influence,
     context: Option<(Selection, u64, RigMode)>,
     structure: editing::Structure,
     active: Option<String>,
@@ -77,6 +78,9 @@ impl Editor {
         if let Some(label) = self.bones.active.as_deref()
             && let Ok(b) = rig::find(c, s.layer, label)
         {
+            self.bones.envelope = b
+                .envelope
+                .unwrap_or_else(|| rig::Influence::uniform(b.reach.unwrap_or(4)));
             self.bones.parent = b.parent.clone();
             self.bones.radius = b.radius;
             if selected_changed || first {
@@ -103,6 +107,7 @@ impl Editor {
         let Some((name, handle)) = self.bone_hit(c, s, point, true) else {
             return;
         };
+        self.session.workspace.active_joint = handle;
         if self.bones.active.as_deref() != Some(&name) {
             if self.bones.changed {
                 self.note("Aplicá o descartá la pose antes de elegir otro hueso.");
@@ -283,7 +288,15 @@ impl Editor {
                 let a = pos(p.pivot.map(|v| v as f32));
                 let end = pos(bone.end(p));
                 if selected && self.bones.capture_area {
-                    super::bone_binding::capsule(pen, a, end, f32::from(self.bones.reach) * scale);
+                    super::bone_binding::influence(
+                        pen,
+                        rect,
+                        scale,
+                        c,
+                        p.pivot,
+                        bone.end(p).map(|v| v.round() as i32),
+                        self.bones.envelope,
+                    );
                 }
                 if selected && bone.parent.is_some() && bone.radius > 0 {
                     pen.circle_stroke(
@@ -302,6 +315,15 @@ impl Editor {
                     },
                     selected,
                 );
+                if selected && let Some(joint) = self.session.workspace.active_joint {
+                    let point = if joint == crate::rig::Joint::Head {
+                        a
+                    } else {
+                        end
+                    };
+                    pen.circle_filled(point, 5., AMBER);
+                    pen.circle_stroke(point, 6., Stroke::new(1.5_f32, Color32::WHITE));
+                }
             }
         }
         if self.session.workspace.ik_mode
@@ -346,9 +368,7 @@ impl Editor {
             && (b.parent != self.bones.parent || b.radius != self.bones.radius)
             && ui
                 .button("Aplicar unión")
-                .on_hover_text(
-                    "Guardar el enlace y la influencia del personaje en sus animaciones.",
-                )
+                .on_hover_text("Guardar el enlace y la influencia del sprite en sus animaciones.")
                 .clicked()
         {
             self.edit(Edit::LinkBone {
@@ -541,7 +561,7 @@ impl Editor {
             }
             ui.collapsing("Guardar una postura",|ui|{
                 ui.add(TextEdit::singleline(&mut self.bones.preset_name).hint_text("Nombre de postura").desired_width(ui.available_width()));
-                if ui.add_enabled(!self.bones.preset_name.trim().is_empty(),Button::new("Guardar postura")).on_hover_text("Guardar los píxeles corregidos y el ángulo para reutilizarlos en otras animaciones del personaje.").clicked(){
+                if ui.add_enabled(!self.bones.preset_name.trim().is_empty(),Button::new("Guardar postura")).on_hover_text("Guardar los píxeles corregidos y el ángulo para reutilizarlos en otras animaciones del sprite.").clicked(){
                     match self.session.edit(s,Edit::SaveBoneShape{name:label.clone(),preset:self.bones.preset_name.clone()}){Ok(())=>{self.bones.preset_name.clear();self.after_edit();}Err(e)=>self.note(e)}
                 }
             });

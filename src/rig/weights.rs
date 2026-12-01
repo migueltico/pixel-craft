@@ -5,6 +5,8 @@ type Point = [i32; 2];
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Chain {
+    #[serde(default)]
+    pub envelope: Option<Influence>,
     pub names: Vec<String>,
     pub points: Vec<Point>,
     pub parent: Option<String>,
@@ -38,9 +40,10 @@ pub fn create_chain(c: &mut Character, s: Selection, chain: Chain) -> Result<()>
         || chain.names.len() + 1 != chain.points.len()
         || c.bones.len() + chain.names.len() > 64
     {
-        return Err("Una cadena necesita dos puntos o más, un nombre por tramo y hasta 64 huesos por personaje.".into());
+        return Err("Una cadena necesita dos puntos o más, un nombre por tramo y hasta 64 huesos por sprite.".into());
     }
-    if chain.radius > 32
+    if chain.envelope.is_some_and(|e| !e.valid())
+        || chain.radius > 32
         || chain.points.iter().any(|&p| !inside(p, c.width, c.height))
         || chain.points.windows(2).any(|p| p[0] == p[1])
     {
@@ -82,7 +85,8 @@ pub fn create_chain(c: &mut Character, s: Selection, chain: Chain) -> Result<()>
             layer: s.layer,
             parent: parent.clone(),
             radius: chain.radius,
-            reach: chain.reach,
+            reach: chain.envelope.map(Influence::legacy_reach).or(chain.reach),
+            envelope: chain.envelope,
             claimed: None,
             tip: ends[1],
             rest: Stamp {
@@ -100,8 +104,16 @@ pub fn create_chain(c: &mut Character, s: Selection, chain: Chain) -> Result<()>
         plane.keys.insert(name.clone(), blank_key(pose, pose.angle));
         parent = Some(name.clone());
     }
-    if chain.area.is_some() || chain.reach.is_some() {
-        assign_groups(c, s, &names, chain.area.as_ref(), chain.reach, false)?;
+    if chain.area.is_some() || chain.reach.is_some() || chain.envelope.is_some() {
+        assign_groups(
+            c,
+            s,
+            &names,
+            chain.area.as_ref(),
+            chain.reach,
+            chain.envelope,
+            false,
+        )?;
     }
     Ok(())
 }
@@ -111,9 +123,10 @@ pub fn assign(
     name: &str,
     area: Option<&Area>,
     reach: Option<u8>,
+    envelope: Option<Influence>,
 ) -> Result<()> {
     let b = find(c, s.layer, name)?.clone();
-    if area.is_none() && reach.is_none() {
+    if area.is_none() && reach.is_none() && envelope.is_none() {
         return Err("Dibujá una selección o elegí el área del hueso.".into());
     }
     if key(c.frame(s).unwrap(), s.layer, name).is_none() {
@@ -134,7 +147,7 @@ pub fn assign(
         });
         plane.keys.insert(name.into(), k);
     }
-    assign_groups(c, s, &[name.to_owned()], area, reach, true)
+    assign_groups(c, s, &[name.to_owned()], area, reach, envelope, true)
 }
 
 fn assign_groups(
@@ -143,10 +156,14 @@ fn assign_groups(
     names: &[String],
     mask: Option<&Area>,
     reach: Option<u8>,
+    envelope: Option<Influence>,
     require_paint: bool,
 ) -> Result<()> {
     let (w, h) = (c.width, c.height);
-    if reach.is_some_and(|x| !(1..=32).contains(&x)) || mask.is_some_and(|x| !x.valid(w, h)) {
+    if envelope.is_some_and(|e| !e.valid())
+        || reach.is_some_and(|x| !(1..=32).contains(&x))
+        || mask.is_some_and(|x| !x.valid(w, h))
+    {
         return Err("Área de vinculación inválida.".into());
     }
     let f = c.frame(s).unwrap();
@@ -163,17 +180,18 @@ fn assign_groups(
             .ok_or("El hueso no está en el cuadro.")?;
         segments.push((slot, skeleton::rest_head(c, bone), bone.tip));
     }
+    let profile = envelope.or_else(|| reach.map(Influence::uniform));
     let mut found = false;
     for (i, pixel) in before.0.chunks_exact(4).enumerate() {
         let (x, y) = (i as u32 % w, i as u32 / w);
         let offset = i * 4;
         let pos = [x as i32, y as i32];
-        let picked = if pixel[3] > 0 && (reach.is_some() || mask.is_some_and(|m| m.has(x, y))) {
+        let picked = if pixel[3] > 0 && (profile.is_some() || mask.is_some_and(|m| m.has(x, y))) {
             segments
                 .iter()
+                .filter(|&&(_, a, b)| profile.is_none_or(|e| e.contains(pos, a, b)))
                 .map(|&(slot, a, b)| (slot, skeleton::segment_distance(pos, a, b)))
                 .min_by(|a, b| a.1.total_cmp(&b.1))
-                .filter(|(_, d)| reach.is_none_or(|r| *d <= f64::from(r)))
                 .map(|(slot, _)| slot)
         } else {
             None
@@ -257,7 +275,10 @@ fn assign_groups(
         let b = c.bones.iter_mut().find(|b| b.name == name).unwrap();
         let old = b.clone();
         if names.contains(&name) {
-            b.reach = reach;
+            b.reach = profile.map(Influence::legacy_reach);
+            if let Some(e) = profile {
+                b.envelope = Some(e);
+            }
         }
         let k = plane.keys.get_mut(&name).unwrap();
         let stamp = Stamp {

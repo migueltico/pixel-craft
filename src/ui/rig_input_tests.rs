@@ -6,6 +6,7 @@ struct Window {
     app: Editor,
     ctx: Context,
     controls: HashMap<String, Rect>,
+    labels: Vec<String>,
     _dir: tempfile::TempDir,
 }
 impl Window {
@@ -36,6 +37,7 @@ impl Window {
             app: Editor::with_session(&ctx, session, None, None),
             ctx,
             controls: Default::default(),
+            labels: vec![],
             _dir: dir,
         };
         w.frame(vec![]);
@@ -54,7 +56,10 @@ impl Window {
         });
         if let Some(update) = output.platform_output.accesskit_update {
             self.controls.clear();
+            self.labels.clear();
             for (_, node) in update.nodes {
+                self.labels
+                    .extend(node.value().or_else(|| node.label()).map(str::to_owned));
                 if let (Some(label), Some(r)) = (node.label(), node.bounds()) {
                     self.controls.insert(
                         label.to_owned(),
@@ -157,7 +162,7 @@ fn canvas_chain_shared_joint_lasso_binding_and_pose_use_the_visible_controls() {
     w.draw(&[[2, 9], [6, 10]]);
     w.draw(&[[8, 13]]);
     w.key(Key::Escape);
-    assert_eq!(w.character().bones.len(), 3);
+    assert_eq!(w.character().bones.len(), 5);
     w.draw(&[[4, 4]]);
     assert_eq!(
         w.app.session.workspace.active_bone.as_deref(),
@@ -229,4 +234,123 @@ fn branching_backspace_and_the_file_menu_keep_their_targets() {
     w.frame(vec![]);
     w.click("Archivo");
     assert!(w.controls.contains_key("Renombrar proyecto…"));
+}
+#[test]
+fn library_actions_show_the_destination_and_timeline_drags_move_the_whole_layer() {
+    let mut win = Window::open();
+    agent::call(&mut win.app.session,"apply_edits",json!({"steps":[
+        {"operation":{"type":"add_layer","name":"Sombras"}},
+        {"operation":{"type":"paint","tool":"pencil","size":1,"color":"#BD5326","points":[[0,0]]}},
+        {"operation":{"type":"set_folder","name":"Huerto"}},
+        {"operation":{"type":"set_folder","parent":1,"name":"Frutas"}},
+        {"operation":{"type":"create_sprite","folder":2,"name":"Tomate","width":16,"height":16}}
+    ]})).unwrap();
+    win.frame(vec![]);
+    win.frame(vec![]);
+    for name in [
+        "Añadir al proyecto · Prueba de entrada",
+        "Añadir a esta carpeta · Huerto",
+        "Añadir a esta carpeta · Frutas",
+        "Crear animación en Pata",
+        "Crear animación en Tomate",
+    ] {
+        let plus = win.control(name);
+        assert!(
+            plus.right() < win.control("Lienzo de dibujo").left(),
+            "Botón de biblioteca fuera de su panel: {name}"
+        );
+    }
+    win.click("Crear animación en Pata");
+    win.frame(vec![]);
+    assert!(
+        win.labels
+            .iter()
+            .any(|l| l.contains("Prueba de entrada") && l.ends_with("Pata")),
+        "Modal {}. Controles {:?}",
+        win.app.form.is_some(),
+        win.controls.keys()
+    );
+    win.click("Crear animación");
+    assert_eq!(win.character().clips.len(), 2, "{:?}", win.labels);
+    assert!(win.app.session.project().characters[1].clips.is_empty());
+    win.click("Crear animación en Tomate");
+    win.frame(vec![]);
+    assert!(
+        win.labels
+            .iter()
+            .any(|l| l.contains("Huerto") && l.contains("Frutas") && l.ends_with("Tomate")),
+        "Controles {:?}",
+        win.controls.keys()
+    );
+    win.click("Crear animación");
+    assert_eq!(win.app.session.selection().character, 1);
+    assert_eq!(win.app.session.project().characters[1].clips.len(), 1);
+    win.click("Paso");
+    win.frame(vec![]);
+    let before = win.character().clips[0].frames[0].cels.clone();
+    let a = win.control("Pista Sombras");
+    let b = win.control("Pista Dibujo");
+    win.gesture(&[
+        a.center(),
+        a.center() - vec2(8., 0.),
+        pos2(b.center().x, b.bottom() - 2.),
+    ]);
+    assert_eq!(win.character().layers[0].name, "Sombras");
+    assert_eq!(
+        win.character().clips[0].frames[0].cels,
+        vec![before[1].clone(), before[0].clone()]
+    );
+    win.app.travel(false);
+    assert_eq!(win.character().layers[1].name, "Sombras");
+}
+#[test]
+fn middle_drag_pans_fitted_canvas_and_neighbor_strokes_wrap_without_a_chord_across_the_sprite() {
+    let mut win = Window::open();
+    win.key(Key::B);
+    win.app.session.workspace.region = None;
+    win.frame(vec![]);
+    let orig = win.control("Lienzo de dibujo");
+    let p = orig.center();
+    let dest = p + vec2(31., -16.);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        pressed,
+        button: PointerButton::Middle,
+        modifiers: Modifiers::NONE,
+    };
+    win.frame(vec![Event::PointerMoved(p), button(p, true)]);
+    win.frame(vec![Event::PointerMoved(dest)]);
+    win.frame(vec![button(dest, false)]);
+    win.frame(vec![]);
+    assert_eq!(win.app.session.workspace.pan, [31., -16.]);
+    let moved = win.control("Lienzo de dibujo");
+    assert!(moved.center().distance(orig.center() + vec2(31., -16.)) < 1.);
+    win.app
+        .session
+        .patch_workspace(
+            json!({"pattern":{"tile":"both","mirror":"y"},"zoom":5,"pan":[0,0],"color":"#EE9632"}),
+        )
+        .unwrap();
+    win.frame(vec![]);
+    win.frame(vec![]);
+    let mosaic = win.control("Lienzo de dibujo");
+    let sz = mosaic.width() / 48.;
+    let origin = mosaic.min + vec2(16., 16.) * sz;
+    let pixel = |x: f32, y: f32| origin + vec2(x + 0.5, y + 0.5) * sz;
+    win.gesture(&[pixel(14., 2.), pixel(17., 2.)]);
+    let img = win.pixels();
+    for y in [2, 13] {
+        for x in 0..16 {
+            assert_eq!(
+                img.0[(y * 16 + x) * 4 + 3] != 0,
+                [0, 1, 14, 15].contains(&x)
+            );
+        }
+    }
+    win.key(Key::W);
+    win.gesture(&[pixel(14., 2.), pixel(17., 2.)]);
+    assert_eq!(
+        win.app.session.workspace.region.as_ref().unwrap().count(),
+        4
+    );
 }

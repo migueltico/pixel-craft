@@ -453,6 +453,7 @@ fn shapes_perfect_corners_and_selected_dithered_gradient() {
     assert_eq!(buf[(8 + 1) * 4 + 3], 255);
     assert_eq!(buf[(4 * 8 + 2) * 4 + 3], 255);
     let mut g = pixels::Gradient {
+        pattern: Default::default(),
         from: [1, 1],
         to: [6, 1],
         start_color: "#000000".into(),
@@ -562,7 +563,7 @@ fn effects_palettes_and_bindings_round_trip_without_repainting() {
     }
     let decoded: Project = serde_json::from_value(old).unwrap();
     decoded.validate().unwrap();
-    assert_eq!(decoded.version, 3);
+    assert_eq!(decoded.version, 4);
     assert_eq!(decoded.characters[0].layers[0].effects, Effects::default());
 }
 #[test]
@@ -593,6 +594,7 @@ fn selection_masks_clip_gradients_holes_strokes_and_flood_connectivity() {
     .unwrap();
     assert!(poly.has(1, 2) && !poly.has(3, 3) && !poly.has(0, 0));
     let g = pixels::Gradient {
+        pattern: Default::default(),
         from: [1, 1],
         to: [5, 5],
         start_color: "#010203".into(),
@@ -659,6 +661,7 @@ fn selection_masks_clip_gradients_holes_strokes_and_flood_connectivity() {
     assert_eq!(clear.chunks_exact(4).filter(|p| p[3] > 0).count(), 2);
     let before = clear.clone();
     pixels::Gradient {
+        pattern: Default::default(),
         region: Some(exact),
         ..g
     }
@@ -685,4 +688,101 @@ fn ik_example_has_a_working_editable_three_link_leg() {
     assert_eq!(clip.frames.len(), 3);
     assert_ne!(clip.frames[0].cels, clip.frames[1].cels);
     assert_ne!(clip.frames[1].cels, clip.frames[2].cels);
+}
+#[test]
+fn weighted_envelopes_and_cap_styles_follow_the_selected_endpoint() {
+    use crate::rig::{Cap, Influence};
+    let (a, b) = ([5, 6], [13, 6]);
+    let taper = Influence {
+        head: 4,
+        tip: 1,
+        cap: Cap::Flat,
+    };
+    assert!(taper.contains([5, 10], a, b));
+    assert!(!taper.contains([13, 9], a, b));
+    assert!(!taper.contains([4, 6], a, b));
+    let round = Influence {
+        cap: Cap::Round,
+        ..taper
+    };
+    assert!(round.contains([2, 6], a, b));
+    assert!(!round.contains([1, 2], a, b));
+    assert!(
+        Influence {
+            cap: Cap::Square,
+            ..taper
+        }
+        .contains([1, 2], a, b)
+    );
+    let ellipse = Influence {
+        cap: Cap::Ellipse,
+        ..taper
+    };
+    assert!(ellipse.contains([8, 7], a, b));
+    assert!(!ellipse.contains([1, 7], a, b));
+    let (l, r) = taper.split(0.5);
+    assert_eq!(l.tip, r.head);
+    assert_eq!((l.head, r.tip), (4, 1));
+}
+#[test]
+fn tiled_fill_gradients_and_radial_ink_share_one_masked_tile() {
+    use crate::pattern::{Axes, Pattern};
+    let (w, h) = (8, 8);
+    let mut data = vec![0; 256];
+    let seam = crate::selection::Area::from_fn(w, h, |x, y| (x == 0 || x == 7) && y == 3);
+    let tiled = Pattern {
+        tile: Axes::X,
+        ..Default::default()
+    };
+    tiled
+        .brush(
+            &mut data,
+            w,
+            h,
+            pixels::Ink::Fill,
+            1,
+            &[[7, 3]],
+            [2, 3, 4, 255],
+            false,
+            Some(&seam),
+        )
+        .unwrap();
+    let read = |b: &[u8], x: usize, y: usize| b[(y * 8 + x) * 4..(y * 8 + x) * 4 + 4].to_vec();
+    assert_eq!(read(&data, 0, 3), [2, 3, 4, 255]);
+    assert_eq!(read(&data, 0, 4), [0; 4]);
+    pixels::Gradient {
+        pattern: tiled,
+        from: [7, 3],
+        to: [8, 3],
+        start_color: "#FFFFFF".into(),
+        end_color: "#110000".into(),
+        steps: 2,
+        dither: false,
+        region: Some(seam),
+    }
+    .draw(&mut data, w, h)
+    .unwrap();
+    assert_eq!(read(&data, 7, 3), [255; 4]);
+    assert_eq!(read(&data, 0, 3), [17, 0, 0, 255]);
+    let sym = Pattern {
+        radial: 4,
+        ..Default::default()
+    };
+    let mut data = vec![0; 256];
+    sym.brush(
+        &mut data,
+        w,
+        h,
+        pixels::Ink::Pencil,
+        1,
+        &[[6, 2]],
+        [80, 90, 100, 255],
+        false,
+        None,
+    )
+    .unwrap();
+    for [x, y] in [[6, 2], [5, 6], [1, 5], [2, 1]] {
+        assert_eq!(read(&data, x, y), [80, 90, 100, 255]);
+    }
+    assert_eq!(data.chunks_exact(4).filter(|p| p[3] > 0).count(), 4);
 }

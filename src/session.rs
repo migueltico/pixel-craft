@@ -190,6 +190,7 @@ impl Session {
             || self.current.selection.layer != s.layer
         {
             self.workspace.active_bone = None;
+            self.workspace.active_joint = None;
         }
         if self.current.selection != s {
             self.workspace.region = None;
@@ -226,6 +227,12 @@ impl Session {
             && next.tool == crate::workspace::Tool::Bone
         {
             next.active_bone = next.edit_bone.clone();
+        }
+        if next.active_bone.is_none()
+            || next.active_bone != self.workspace.active_bone
+                && changes.get("active_joint").is_none()
+        {
+            next.active_joint = None;
         }
         if let Some(n) = &next.active_bone {
             crate::rig::find(c, self.selection().layer, n)?;
@@ -284,7 +291,9 @@ impl Session {
         self.workspace.region = None;
         self.workspace.edit_bone = None;
         self.workspace.active_bone = None;
+        self.workspace.active_joint = None;
         self.workspace.rig_mode = crate::workspace::RigMode::Edit;
+        self.workspace.pattern = Default::default();
         self.workspace.pan = [0., 0.];
         self.past.clear();
         self.future.clear();
@@ -315,6 +324,7 @@ impl Session {
             })
         {
             self.workspace.active_bone = None;
+            self.workspace.active_joint = None;
         }
         if self.current.selection != after || before != after {
             self.workspace.region = None;
@@ -397,6 +407,7 @@ impl Session {
         self.workspace.region = None;
         self.workspace.edit_bone = None;
         self.workspace.active_bone = None;
+        self.workspace.active_joint = None;
         self.checkpoint();
         Ok(())
     }

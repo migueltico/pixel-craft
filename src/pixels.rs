@@ -50,7 +50,7 @@ pub fn paint(
         color = [0; 4];
     }
     let offset = (size as i32 - 1) / 2;
-    let mut stamp = |x: i32, y: i32| {
+    let stamp = |x: i32, y: i32| {
         for py in (y - offset).max(0)..(y - offset + size as i32).min(h as i32) {
             for px in (x - offset).max(0)..(x - offset + size as i32).min(w as i32) {
                 let i = (py as usize * w as usize + px as usize) * 4;
@@ -58,6 +58,10 @@ pub fn paint(
             }
         }
     };
+    plot(tool, points, stamp);
+    Ok(())
+}
+pub(crate) fn plot(tool: Ink, points: &[[i32; 2]], mut stamp: impl FnMut(i32, i32)) {
     let first = points[0];
     let last = *points.last().unwrap();
     let corners = [first, [last[0], first[1]], last, [first[0], last[1]], first];
@@ -91,7 +95,7 @@ pub fn paint(
                     }
                 }
             }
-            return Ok(());
+            return;
         }
         _ => points,
     };
@@ -99,7 +103,6 @@ pub fn paint(
     for pair in points.windows(2) {
         raster_line(pair[0], pair[1], &mut stamp);
     }
-    Ok(())
 }
 pub(crate) fn raster_line(from: [i32; 2], to: [i32; 2], mut stamp: impl FnMut(i32, i32)) {
     let [mut x, mut y] = from;
@@ -174,6 +177,8 @@ pub fn paint_perfect(
 #[derive(Clone, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Gradient {
+    #[serde(default)]
+    pub pattern: crate::pattern::Pattern,
     pub from: [i32; 2],
     pub to: [i32; 2],
     pub start_color: String,
@@ -186,12 +191,13 @@ pub struct Gradient {
 }
 impl Gradient {
     pub fn draw(&self, bytes: &mut [u8], w: u32, h: u32) -> Result<()> {
+        self.pattern.validate()?;
         let a = crate::project::rgb(&self.start_color)?;
         let b = crate::project::rgb(&self.end_color)?;
         if !(2..=64).contains(&self.steps)
             || [self.from, self.to]
                 .iter()
-                .any(|&[x, y]| x < 0 || y < 0 || x >= w as i32 || y >= h as i32)
+                .any(|&p| !self.pattern.inside(p, w, h))
         {
             return Err(
                 "Los extremos del degradado deben estar en el lienzo y los niveles entre 2 y 64."
@@ -225,13 +231,16 @@ impl Gradient {
                 if !area.has(x, y) {
                     continue;
                 }
-                let t = (((x as i32 - self.from[0]) as f32 * dx
-                    + (y as i32 - self.from[1]) as f32 * dy)
+                let [sx, sy] =
+                    self.pattern
+                        .gradient_point([x as i32, y as i32], w, h, self.from, self.to);
+                let t = (((sx - self.from[0]) as f32 * dx + (sy - self.from[1]) as f32 * dy)
                     / denom)
                     .clamp(0., 1.)
                     * levels;
                 let threshold = if self.dither {
-                    (f32::from(BAYER[y as usize % 4][x as usize % 4]) + 0.5) / 16.
+                    (f32::from(BAYER[sy.rem_euclid(4) as usize][sx.rem_euclid(4) as usize]) + 0.5)
+                        / 16.
                 } else {
                     0.5
                 };

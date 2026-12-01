@@ -4,11 +4,14 @@ use std::{collections::HashSet, sync::Arc};
 
 pub type Result<T> = std::result::Result<T, String>;
 pub const MAX_SIDE: u32 = 128;
+pub const CANVAS_PRESETS: [u32; 8] = [8, 16, 24, 32, 48, 64, 96, 128];
 pub const MAX_RAW: usize = 16 * 1024 * 1024;
 pub const MAX_FRAMES: usize = 128;
-pub const DEFAULT_PALETTE: [&str; 12] = [
+pub const DEFAULT_PALETTE: [&str; 32] = [
     "#282736", "#514052", "#875B59", "#AD5847", "#E88A47", "#FFB85E", "#FFE5AC", "#92DFC1",
-    "#489991", "#27565A", "#74A985", "#B0C9C8",
+    "#489991", "#27565A", "#74A985", "#B0C9C8", "#191925", "#343348", "#65546A", "#A895A2",
+    "#DDD3CD", "#FFF4DB", "#643B32", "#98522D", "#BD7841", "#E5A064", "#FFE07C", "#EFE7AD",
+    "#31463B", "#476745", "#81A858", "#C1CF79", "#32485F", "#47748A", "#80ACBC", "#C6E0DE",
 ];
 
 // Duplicating a pose or retaining an undo step shares its pixels until the first edit.
@@ -48,10 +51,18 @@ pub struct Project {
     pub palette: Vec<String>,
     #[serde(default)]
     pub palettes: Vec<crate::palettes::Palette>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<crate::catalog::Folder>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub palette_groups: Vec<crate::palettes::Group>,
+    #[serde(default)]
+    pub canvas_default: Option<[u32; 2]>,
     pub characters: Vec<Character>,
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 pub struct Character {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<u32>,
     pub name: String,
     pub width: u32,
     pub height: u32,
@@ -110,7 +121,7 @@ pub struct Selection {
 
 fn read_version<'de, D: Deserializer<'de>>(input: D) -> std::result::Result<u32, D::Error> {
     let version = u32::deserialize(input)?;
-    Ok(if matches!(version, 1 | 2) { 3 } else { version })
+    Ok(if matches!(version, 1..=3) { 4 } else { version })
 }
 pub fn name(value: &str) -> Result<String> {
     let s = value.trim();
@@ -148,6 +159,7 @@ impl Character {
         dimensions(width, height)?;
         Ok(Self {
             name: name(label)?,
+            folder: None,
             width,
             height,
             layers: vec![Layer {
@@ -189,9 +201,17 @@ impl Character {
     }
 }
 impl Project {
+    pub fn sprite_size(&self) -> [u32; 2] {
+        self.canvas_default
+            .unwrap_or_else(|| [self.characters[0].width, self.characters[0].height])
+    }
+
     pub fn new(label: &str, character: Character) -> Result<Self> {
         Ok(Self {
-            version: 3,
+            version: 4,
+            folders: vec![],
+            palette_groups: vec![],
+            canvas_default: Some([character.width, character.height]),
             name: name(label)?,
             palettes: vec![],
             palette: DEFAULT_PALETTE.iter().map(|s| s.to_string()).collect(),
@@ -202,36 +222,38 @@ impl Project {
         let c = self
             .characters
             .get(s.character)
-            .ok_or("Selecciona un personaje válido.")?;
+            .ok_or("Selecciona un sprite válido.")?;
         if c.frame(s).is_none() || s.layer >= c.layers.len() {
             return Err("La selección cambió. Vuelve a elegir el cuadro y la capa.".into());
         }
         Ok(())
     }
     pub fn validate(&self) -> Result<()> {
-        if self.version != 3 {
+        if self.version != 4 {
             return Err("Esta versión del archivo requiere otro lector de Pixel Craft.".into());
         }
         name(&self.name)?;
         if self.characters.is_empty()
             || self.characters.len() > 64
             || self.palette.is_empty()
-            || self.palette.len() > 64
+            || self.palette.len() > 256
         {
-            return Err("El proyecto admite de 1 a 64 personajes y muestras de color.".into());
+            return Err("El proyecto admite de 1 a 64 sprites y de 1 a 256 colores.".into());
         }
         if self.palettes.len() > 32 {
             return Err("Demasiadas paletas.".into());
         }
+        crate::catalog::validate(self)?;
+        if let Some([w, h]) = self.canvas_default {
+            dimensions(w, h)?;
+        }
+        crate::palettes::validate_groups(&self.palette_groups, &self.palette)?;
         let mut palette_names = HashSet::new();
         for p in &self.palettes {
             name(&p.name)?;
             crate::palettes::validate_colors(&p.colors)?;
-            if !palette_names.insert(p.name.to_lowercase())
-                || crate::palettes::PRESETS
-                    .iter()
-                    .any(|(label, _)| label.to_lowercase() == p.name.to_lowercase())
-            {
+            crate::palettes::validate_groups(&p.groups, &p.colors)?;
+            if !palette_names.insert(p.name.to_lowercase()) {
                 return Err("Nombres de paleta repetidos.".into());
             }
         }
@@ -242,11 +264,11 @@ impl Project {
         let mut people = HashSet::new();
         for c in &self.characters {
             if !people.insert(name(&c.name)?.to_lowercase()) {
-                return Err("Hay nombres de personaje repetidos.".into());
+                return Err("Hay nombres de sprite repetidos.".into());
             }
             dimensions(c.width, c.height)?;
             if c.layers.is_empty() || c.layers.len() > 16 || c.clips.len() > 64 {
-                return Err("Un personaje admite 16 capas y 64 animaciones.".into());
+                return Err("Un sprite admite 16 capas y 64 animaciones.".into());
             }
             for l in &c.layers {
                 if !l.effects.valid() {
@@ -280,7 +302,7 @@ impl Project {
                 }
                 total += bytes * f.cels.len();
                 if total > MAX_RAW {
-                    return Err("Este proyecto supera 16 MiB de píxeles. Divide los personajes entre dos proyectos.".into());
+                    return Err("Este proyecto supera 16 MiB de píxeles. Divide los sprites entre dos proyectos.".into());
                 }
             }
         }

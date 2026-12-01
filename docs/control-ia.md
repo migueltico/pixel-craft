@@ -8,20 +8,20 @@ El zoom `0` ajusta el sprite a la ventana. Para recorrer una imagen ampliada, el
 
 | Herramienta | Función |
 | --- | --- |
-| `project_info` | Devuelve personajes, capas, clips, fases y duraciones, paletas, etiquetas, duración total, FPS medios, inicio de cada cuadro, selección, revisión del documento, estado del historial y controles del editor. |
+| `project_info` | Devuelve sprites, capas, clips, fases y duraciones, paletas, etiquetas, duración total, FPS medios, inicio de cada cuadro, selección, revisión del documento, estado del historial y controles del editor. |
 | `new_project`, `load_example`, `open_project`, `save_project` | Crear, cargar el ejemplo, abrir y guardar archivos. Para reemplazar trabajo pendiente se puede guardar primero o indicar `discard_unsaved: true`. |
-| `select_context` | Selecciona personaje, clip, cuadro y capa. Los índices empiezan en cero. Un clip nulo elige la base y su cuadro es cero. |
-| `apply_edits` | Aplica de 1 a 256 operaciones de pintura, píxeles RGBA, transformaciones, paleta, capas, personajes, clips y cuadros. `tools/list` publica las variantes y propiedades de cada operación. |
+| `select_context` | Selecciona sprite, clip, cuadro y capa. Los índices empiezan en cero. Un clip nulo elige la base y su cuadro es cero. |
+| `apply_edits` | Aplica de 1 a 256 operaciones de pintura, píxeles RGBA, transformaciones, paleta, capas, sprites, clips y cuadros. `tools/list` publica las variantes y propiedades de cada operación. |
 | `select_pixels` | Crea una máscara en la capa activa mediante contorno, opacidad o colores. Devuelve la selección exacta en `workspace.region`. |
 | `history` | Deshace o rehace la misma entrada que los botones del editor. Un lote completo cuenta como una entrada. |
 | `read_frame` | Devuelve un PNG del cuadro compuesto o de una capa y, opcionalmente, los bytes RGBA originales en base64. La escala de la imagen es entera y puede ir de 1 a 16. |
 | `set_workspace` | Cambia las propiedades indicadas de herramienta, combinaciones de ratón, colores, píxel perfecto, degradado, zoom, selección, cebolla, etiqueta de reproducción y pestaña. |
 | `capture_editor` | Devuelve una captura PNG de la ventana nativa, con la interfaz y el lienzo tal como se dibujan. |
-| `import_png`, `export_atlas` | Importa una imagen editable o exporta un cuadro, clip o personaje a una carpeta local. Se usan rutas absolutas. |
+| `import_png`, `export_atlas` | Importa una imagen editable o exporta un cuadro, clip o sprite a una carpeta local. Se usan rutas absolutas. |
 
 ## Crear las primeras dos poses
 
-Consultá `project_info` y elegí el personaje. Este ejemplo de argumentos para `apply_edits` parte de la base del primer personaje. El primer paso crea el clip y cada paso posterior recibe la selección que devolvió el anterior.
+Consultá `project_info` y elegí el sprite. Este ejemplo de argumentos para `apply_edits` parte de la base del primer sprite. El primer paso crea el clip y cada paso posterior recibe la selección que devolvió el anterior.
 
 ```json
 {
@@ -90,7 +90,7 @@ Estas operaciones de `apply_edits` vinculan los píxeles seleccionados y aplican
 ]}
 ```
 
-En `read_frame`, `preview: {"name":"Rodilla","placement":{"pivot":[20,30],"angle":-35}}` permite inspeccionar el resultado antes de aplicarlo. El ángulo está en grados y el sentido positivo es horario. Cada paso de pintura admite `bone` al lado de `operation` para que los píxeles editados pertenezcan a ese hueso. `save_bone_shape` recibe `name` y `preset` para guardar una postura corregida. Reutilizala con `pose_bone` y `variant` desde otro cuadro o clip del personaje. Si se omite `variant`, se mantiene la corrección actual. Una cadena vacía recupera el grupo original. `project_info` enumera huesos, posturas, ángulos y pivotes por cuadro.
+En `read_frame`, `preview: {"name":"Rodilla","placement":{"pivot":[20,30],"angle":-35}}` permite inspeccionar el resultado antes de aplicarlo. El ángulo está en grados y el sentido positivo es horario. Cada paso de pintura admite `bone` al lado de `operation` para que los píxeles editados pertenezcan a ese hueso. `save_bone_shape` recibe `name` y `preset` para guardar una postura corregida. Reutilizala con `pose_bone` y `variant` desde otro cuadro o clip del sprite. Si se omite `variant`, se mantiene la corrección actual. Una cadena vacía recupera el grupo original. `project_info` enumera huesos, posturas, ángulos y pivotes por cuadro.
 
 ### Esqueletos y objetivos de IK
 
@@ -122,11 +122,11 @@ Para guardar el resultado en una copia del cuadro, enviá esta operación con `a
 ]}
 ```
 
-`at` es una fracción interior del segmento. La creación del hijo y el reparto de las posturas son un solo cambio reversible del personaje. `set_workspace` admite `tab: "rig"` para el inspector del esqueleto. Para mostrar los controles de selección mágica en la barra sobre el lienzo, usá `{"tool":"magic","selection_shape":"lasso","selection_combine":"add"}`. Las operaciones de máscara admiten `replace`, `add`, `subtract` e `intersect` desde la ventana y desde MCP.
+`at` es una fracción interior del segmento. La creación del hijo y el reparto de las posturas son un solo cambio reversible del sprite. `set_workspace` admite `tab: "rig"` para el inspector del esqueleto. Para mostrar los controles de selección mágica en la barra sobre el lienzo, usá `{"tool":"magic","selection_shape":"lasso","selection_combine":"add"}`. Las operaciones de máscara admiten `replace`, `add`, `subtract` e `intersect` desde la ventana y desde MCP.
 
 ### Cadenas, articulaciones y asignación exacta
 
-Una cadena define un nombre por tramo y un punto adicional para su extremo. Para crear una rama, indicá el `parent` y empezá en su punta de reposo. Se admiten hasta 64 huesos por personaje. Con `area`, los píxeles pintados se reparten según la distancia al tramo. Con `reach`, el alcance limita la captura. Un esqueleto también puede crearse sobre una capa vacía.
+Una cadena define un nombre por tramo y un punto adicional para su extremo. Para crear una rama, indicá el `parent` y empezá en su punta de reposo. Se admiten hasta 64 huesos por sprite. Con `area`, los píxeles pintados se reparten según la distancia al tramo. Con `reach`, el alcance limita la captura. Un esqueleto también puede crearse sobre una capa vacía.
 
 ```json
 {"steps":[
@@ -143,3 +143,20 @@ Una cadena define un nombre por tramo y un punto adicional para su extremo. Para
 ```
 
 Para comprobar la asignación, elegí el hueso mediante `set_workspace` con `{"tool":"bone","tab":"rig","rig_mode":"edit","active_bone":"Pata"}` y consultá `project_info.active_binding`. Devuelve el nombre, `pixel_count` y la máscara exacta de ese cuadro. `rig_mode:"pose"` muestra los controles FK e IK. `edit_bone` elige el destino de un retoque de píxeles.
+
+## Biblioteca, paletas y lienzo en 0.5
+
+`project_info.context` incluye los nombres del proyecto, la ruta de carpetas, el sprite, la animación, la capa, el hueso y el extremo activos. `frame_number` es el número que se muestra en la interfaz y empieza en 1. El objeto `selection` mantiene los índices desde cero. `characters` conserva el catálogo ordenado de sprites.
+
+- `new_project` recibe `sprite`, `width`, `height` y una `palette` opcional. También acepta el campo histórico `character`. `canvas_default` y `canvas_presets` exponen las medidas. `set_canvas_default` actualiza el tamaño propuesto para nuevos sprites. `import_png.folder` identifica el destino, con raíz por defecto.
+- `set_folder` crea una carpeta con `name` y `parent` opcional. Con `id` la renombra o cambia de padre. `remove_folder` promueve su contenido un nivel. `create_sprite` y `move_sprite` aceptan `folder`; `move_clip` recibe el índice de sprite de destino. En los movimientos, `before` indica el índice previo a la inserción y omitirlo envía el elemento al final.
+- `set_palette_group`, `remove_palette_group` y `move_palette_group` organizan categorías. `move_swatch` recibe `color`, `group` opcional y `before` opcional. `save_palette` conserva el orden y las categorías.
+- `set_workspace.active_joint` acepta `head`, `tip` o `null` para el tramo. `set_bone_envelope` configura el perfil. `create_bone_chain` y `assign_bone` admiten `envelope: {"head":6,"tip":2,"cap":"round"}`. Los perfiles válidos son `round`, `flat`, `square` y `ellipse`. `assign_bone` aplica el área sobre la capa y el cuadro activos.
+- `set_workspace.pattern` configura la vista y los gestos. `tile` y `mirror` admiten `off`, `x`, `y` y `both`. `radial` admite 1, 2, 4 u 8 sectores. `center` usa coordenadas en medios píxeles o `null` para autocentrar. Los campos de patrón omitidos al actualizar la vista conservan su valor.
+- `pattern_stroke` y `gradient` reciben el patrón explícito en cada operación. Un trazo puede comenzar en el tile central y terminar en una copia vecina. En `select_pixels` la geometría emplea el mosaico activo de la ventana. Las máscaras resultantes y los datos de `read_frame` siempre están en las coordenadas del sprite.
+
+Un trazo horizontal que cruza el borde de un tile de 16 × 16 y se refleja de arriba abajo se expresa así en `apply_edits`.
+
+```json
+{"steps":[{"operation":{"type":"pattern_stroke","pattern":{"tile":"x","mirror":"y"},"tool":"pencil","size":1,"color":"#F78727","points":[[14,2],[17,2]]}}]}
+```

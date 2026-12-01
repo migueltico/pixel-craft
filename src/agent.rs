@@ -15,7 +15,9 @@ struct Empty {}
 #[serde(deny_unknown_fields)]
 struct New {
     name: String,
+    #[serde(rename = "sprite", alias = "character")]
     character: String,
+    palette: Option<String>,
     #[schemars(range(min = 1, max = 128))]
     width: u32,
     #[schemars(range(min = 1, max = 128))]
@@ -42,6 +44,7 @@ struct Open {
 #[serde(deny_unknown_fields)]
 struct PathArg {
     path: PathBuf,
+    folder: Option<u32>,
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -119,7 +122,7 @@ pub fn tools() -> Vec<Value> {
         ),
         tool::<New>(
             "new_project",
-            "Create a project with a first blank character. Use discard_unsaved=true to replace a dirty project intentionally.",
+            "Create a project with a first blank sprite, project canvas dimensions and an optional palette preset. Use discard_unsaved=true to replace a dirty project intentionally.",
         ),
         tool::<Replace>(
             "load_example",
@@ -135,7 +138,7 @@ pub fn tools() -> Vec<Value> {
         ),
         tool::<Target>(
             "select_context",
-            "Select a character, animation or base pose, frame and drawing layer in the visible editor.",
+            "Select a sprite, animation or base pose, frame and drawing layer in the visible editor.",
         ),
         tool::<crate::selection::Query>(
             "select_pixels",
@@ -143,7 +146,7 @@ pub fn tools() -> Vec<Value> {
         ),
         tool::<Batch>(
             "apply_edits",
-            "Apply 1–256 operations atomically as one undo step. Each step can select its target. Later steps inherit the preceding selection. Use paint for strokes or set_pixels for exact RGBA8 rectangles. expected_revision guards against concurrent document edits.",
+            "Apply 1–256 operations atomically as one undo step. Each step can select its target. Later steps inherit the preceding selection. Use pattern_stroke for tiled or symmetric strokes, paint for plain strokes or set_pixels for exact RGBA8 rectangles. expected_revision guards against concurrent document edits.",
         ),
         tool::<History>(
             "history",
@@ -159,7 +162,7 @@ pub fn tools() -> Vec<Value> {
         ),
         tool::<PathArg>(
             "import_png",
-            "Import a PNG up to 128 by 128 pixels as a new character and select its editable base.",
+            "Import a PNG up to 128 by 128 pixels as a sprite in the chosen folder and select its editable base.",
         ),
         tool::<Export>(
             "export_atlas",
@@ -200,8 +203,8 @@ fn detail(s: &Session) -> Value {
             }).collect();
             json!({"index":j,"name":a.name,"guide":a.guide,"frames":frames,"tags":a.tags,"frame_count":a.frames.len(),"total_ms":a.total_ms(),"average_fps":a.average_fps()})
         }).collect();
-        let bones=c.bones.iter().map(|b|json!({"name":b.name,"layer":b.layer,"pivot":b.rest.reference.pivot,"tip":b.tip,"parent":b.parent,"radius":b.radius,"reach":b.reach,"shapes":b.shapes.keys().collect::<Vec<_>>() })).collect::<Vec<_>>();
-        json!({"index":i,"name":c.name,"width":c.width,"height":c.height,"layers":c.layers,"clips":clips,"bones":bones,"base_poses":pose_info(&c.base)})
+        let bones=c.bones.iter().map(|b|json!({"name":b.name,"layer":b.layer,"pivot":b.rest.reference.pivot,"tip":b.tip,"parent":b.parent,"radius":b.radius,"reach":b.reach,"envelope":b.envelope.or_else(||b.reach.map(crate::rig::Influence::uniform)),"shapes":b.shapes.keys().collect::<Vec<_>>() })).collect::<Vec<_>>();
+        json!({"index":i,"name":c.name,"folder":c.folder,"width":c.width,"height":c.height,"layers":c.layers,"clips":clips,"bones":bones,"base_poses":pose_info(&c.base)})
     }).collect();
     let target = s.selection();
     let active_binding = s.workspace.active_bone.as_ref().and_then(|name| {
@@ -209,7 +212,14 @@ fn detail(s: &Session) -> Value {
             .ok()
             .map(|area| json!({"name":name,"pixel_count":area.count(),"area":area}))
     });
-    json!({"active_binding":active_binding,"name":p.name,"version":p.version,"palette":p.palette,"palettes":p.palettes,"palette_presets":crate::palettes::PRESETS.iter().map(|v|v.0).collect::<Vec<_>>(),"characters":characters,"file":s.file,"dirty":s.dirty(),"selection":s.selection(),"revision":s.revision(),"can_undo":s.can_undo(),"can_redo":s.can_redo(),"workspace":s.workspace})
+    let c = &p.characters[target.character];
+    let folder_path = crate::catalog::path(p, c.folder)
+        .unwrap_or_default()
+        .iter()
+        .map(|f| f.name.clone())
+        .collect::<Vec<_>>();
+    let context = json!({"project":p.name,"folders":folder_path,"sprite":c.name,"animation":target.clip.map(|i|&c.clips[i].name),"base_pose":target.clip.is_none(),"frame_number":target.frame+1,"layer":c.layers[target.layer].name,"bone":s.workspace.active_bone,"joint":s.workspace.active_joint});
+    json!({"context":context,"active_binding":active_binding,"name":p.name,"version":p.version,"folders":p.folders,"canvas_default":p.sprite_size(),"canvas_presets":CANVAS_PRESETS,"palette":p.palette,"palette_groups":p.palette_groups,"palettes":p.palettes,"palette_presets":crate::palettes::PRESETS.iter().map(|v|v.0).collect::<Vec<_>>(),"characters":characters,"file":s.file,"dirty":s.dirty(),"selection":s.selection(),"revision":s.revision(),"can_undo":s.can_undo(),"can_redo":s.can_redo(),"workspace":s.workspace})
 }
 fn text_result(v: Value) -> Value {
     json!({"content":[{"type":"text","text":v.to_string()}],"isError":false})
@@ -226,12 +236,14 @@ pub fn call(s: &mut Session, method: &str, arguments: Value) -> Result<Value> {
         "new_project" => {
             let a: New = args(arguments)?;
             permit_replace(s, a.discard_unsaved)?;
-            s.replace(
-                Project::new(&a.name, Character::new(&a.character, a.width, a.height)?)?,
-                Selection::default(),
-                None,
-                true,
-            )?;
+            let mut project =
+                Project::new(&a.name, Character::new(&a.character, a.width, a.height)?)?;
+            if let Some(name) = a.palette {
+                let bank = crate::palettes::lookup(&project.palettes, &name)?;
+                project.palette = bank.colors;
+                project.palette_groups = bank.groups;
+            }
+            s.replace(project, Selection::default(), None, true)?;
         }
         "load_example" => {
             let a: Replace = args(arguments)?;
@@ -284,12 +296,36 @@ pub fn call(s: &mut Session, method: &str, arguments: Value) -> Result<Value> {
         }
         "import_png" => {
             let a: PathArg = args(arguments)?;
-            s.import(s.selection(), storage::import_png(&absolute(a.path)?)?)?;
+            crate::catalog::path(s.project(), a.folder)?;
+            let mut sprite = storage::import_png(&absolute(a.path)?)?;
+            sprite.folder = a.folder;
+            s.import(s.selection(), sprite)?;
         }
         "select_pixels" => {
-            let query: crate::selection::Query = args(arguments)?;
+            let mut query: crate::selection::Query = args(arguments)?;
             let target = s.selection();
             let c = &s.project().characters[target.character];
+            if !query.points.is_empty() && s.workspace.pattern.tile != crate::pattern::Axes::Off {
+                let folded = s.workspace.pattern.selection_shape(
+                    query.shape,
+                    &query.points,
+                    c.width,
+                    c.height,
+                )?;
+                if let Some(limit) = query.area.as_ref() {
+                    if !limit.valid(c.width, c.height) {
+                        return Err("La máscara sale del lienzo.".into());
+                    }
+                    query.area = Some(crate::selection::Area::from_fn(
+                        c.width,
+                        c.height,
+                        |x, y| folded.has(x, y) && limit.has(x, y),
+                    ));
+                } else {
+                    query.area = Some(folded);
+                }
+                query.points.clear();
+            }
             let mask = query.select(
                 c.width,
                 c.height,

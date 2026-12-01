@@ -24,7 +24,7 @@ impl Editor {
                         },
                     ),
                 );
-                let view_width = if head.width() < 360. { 103. } else { 163. };
+                let view_width = if head.width() < 440. { 152. } else { 223. };
                 let views =
                     Rect::from_min_max(pos2(head.right() - view_width, head.top()), head.max);
                 let title_width = if compact {
@@ -38,32 +38,39 @@ impl Editor {
                     .map(|i| character.clips[i].name.as_str())
                     .unwrap_or("Pose base");
                 let painter = ui.painter_at(title);
-                if compact {
-                    painter.text(
-                        title.left_center(),
-                        Align2::LEFT_CENTER,
-                        clip,
-                        bold(17.),
-                        TEXT,
-                    );
-                } else {
-                    painter.text(
-                        pos2(title.left() + 2., title.center().y - 11.),
-                        Align2::LEFT_CENTER,
-                        &character.name,
-                        body(12.),
-                        MUTED,
-                    );
-                    painter.text(
-                        pos2(title.left() + 2., title.center().y + 8.),
-                        Align2::LEFT_CENTER,
-                        clip,
-                        bold(20.),
-                        TEXT,
-                    );
+                let title_line = |text: &str, y: f32, size: FontId, col: Color32| {
+                    let mut job =
+                        text::LayoutJob::simple(text.to_owned(), size, col, title.width().max(1.));
+                    job.wrap.max_rows = 1;
+                    job.wrap.break_anywhere = true;
+                    let line = painter.layout_job(job);
+                    painter.galley(pos2(title.left() + 1., y - line.size().y / 2.), line, col);
+                };
+                title_line(
+                    &format!("Sprite · {}", character.name),
+                    title.center().y - if compact { 8. } else { 10. },
+                    body(12.),
+                    AMBER,
+                );
+                title_line(
+                    clip,
+                    title.center().y + if compact { 8. } else { 10. },
+                    bold(if compact { 15. } else { 19. }),
+                    TEXT,
+                );
+                let mut path = vec![project.name.clone()];
+                if let Ok(folders) = crate::catalog::path(&project, character.folder) {
+                    path.extend(folders.into_iter().map(|f| f.name.clone()));
                 }
-                ui.interact(title, ui.id().with("documento"), Sense::hover())
-                    .on_hover_text(format!("{} / {clip}", character.name));
+                path.extend([character.name.clone(), clip.to_owned()]);
+                if selection.clip.is_some() {
+                    path.push(format!("Cuadro {}", selection.frame + 1));
+                }
+                path.push(character.layers[selection.layer].name.clone());
+                let path = path.join(" / ");
+                let r = ui.interact(title, ui.id().with("documento"), Sense::hover());
+                accessible(&r, &path);
+                r.on_hover_text(path);
                 let mut view = ui.new_child(
                     UiBuilder::new()
                         .id_salt("vista del lienzo")
@@ -71,7 +78,7 @@ impl Editor {
                         .layout(Layout::right_to_left(Align::Center)),
                 );
                 view.spacing_mut().item_spacing.x = 1.;
-                self.view_options(&mut view, view_width < 120.);
+                self.view_options(&mut view, view_width < 180.);
                 let strip = if compact {
                     let y = head.bottom();
                     ui.painter().line_segment(
@@ -137,6 +144,9 @@ impl Editor {
         if icon(ui, Icon::Minus, "Alejar", false).clicked() {
             self.zoom(-1);
         }
+        ui.menu_button("Lienzo", |ui| self.pattern_menu(ui, compact))
+            .response
+            .on_hover_text("Mosaico, simetría y centro del dibujo.");
         if !compact {
             if icon(
                 ui,
@@ -158,6 +168,79 @@ impl Editor {
             {
                 self.session.workspace.grid ^= true;
             }
+        }
+    }
+    fn pattern_menu(&mut self, ui: &mut Ui, compact: bool) {
+        use crate::pattern::Axes;
+        let s = self.session.selection();
+        let c = &self.session.project().characters[s.character];
+        let (w, h) = (c.width, c.height);
+        let pattern = &mut self.session.workspace.pattern;
+        for (label, axes) in [
+            ("Mosaico", &mut pattern.tile),
+            ("Espejo", &mut pattern.mirror),
+        ] {
+            ui.strong(label);
+            ui.horizontal(|ui| {
+                for (value, name) in [
+                    (Axes::Off, "Ninguno"),
+                    (Axes::X, "X"),
+                    (Axes::Y, "Y"),
+                    (Axes::Both, "X e Y"),
+                ] {
+                    ui.selectable_value(axes, value, name)
+                        .on_hover_text(match (label, value) {
+                            ("Mosaico", Axes::X) => "Repetir a izquierda y derecha.",
+                            ("Mosaico", Axes::Y) => "Repetir arriba y abajo.",
+                            ("Mosaico", Axes::Both) => "Pintar en nueve copias de un mismo tile.",
+                            ("Espejo", Axes::X) => "Reflejar de izquierda a derecha.",
+                            ("Espejo", Axes::Y) => "Reflejar de arriba abajo.",
+                            ("Espejo", Axes::Both) => "Reflejar en los dos ejes.",
+                            _ => "Desactivar.",
+                        });
+                }
+            });
+            ui.separator();
+        }
+        ui.strong("Simetría radial");
+        ui.horizontal(|ui| {
+            for n in [1, 2, 4, 8] {
+                ui.selectable_value(&mut pattern.radial, n, format!("{n}×"));
+            }
+        });
+        if pattern.mirror != Axes::Off || pattern.radial > 1 {
+            ui.horizontal(|ui| {
+                ui.label("Centro");
+                let [x, y] = pattern.center2(w, h);
+                let (mut x, mut y) = (x as f32 / 2., y as f32 / 2.);
+                let a = ui.add(
+                    DragValue::new(&mut x)
+                        .prefix("X ")
+                        .range(0.0..=(w - 1) as f32)
+                        .speed(0.5),
+                );
+                let b = ui.add(
+                    DragValue::new(&mut y)
+                        .prefix("Y ")
+                        .range(0.0..=(h - 1) as f32)
+                        .speed(0.5),
+                );
+                if a.changed() || b.changed() {
+                    pattern.center = Some([(x * 2.).round() as i32, (y * 2.).round() as i32]);
+                }
+                if ui.small_button("Centrar").clicked() {
+                    pattern.center = None;
+                }
+            });
+        }
+        ui.separator();
+        if ui.button("Ajustar a la ventana").clicked() {
+            self.fit_canvas();
+            ui.close_menu();
+        }
+        if compact {
+            ui.checkbox(&mut self.session.workspace.grid, "Cuadrícula");
+            ui.checkbox(&mut self.session.workspace.onion, "Piel de cebolla");
         }
     }
     fn fit_canvas(&mut self) {

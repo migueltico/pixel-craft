@@ -1,8 +1,10 @@
 use super::*;
+use crate::pattern::{Axes, Pattern};
 use crate::pixels::Ink;
 use crate::selection::{Area, Combine, Query, Shape};
 
 struct BrushStroke {
+    pattern: Pattern,
     target: Selection,
     revision: u64,
     frame: FrameData,
@@ -27,6 +29,7 @@ struct Marquee {
 }
 #[derive(Default)]
 pub(super) struct Board {
+    outline: super::outline::Outline,
     pub(super) zoom: u8,
     pub(super) hover: Option<[i32; 2]>,
     stroke: Option<BrushStroke>,
@@ -44,15 +47,12 @@ impl Board {
         self.temporary = None;
     }
 }
-fn pixel_at(pos: Pos2, r: Rect, scale: f32, c: &Character) -> [i32; 2] {
-    [
-        ((pos.x - r.left()) / scale)
-            .floor()
-            .clamp(0., (c.width - 1) as f32) as i32,
-        ((pos.y - r.top()) / scale)
-            .floor()
-            .clamp(0., (c.height - 1) as f32) as i32,
-    ]
+fn pixel_at(pos: Pos2, r: Rect, scale: f32, c: &Character, tile: Axes) -> [i32; 2] {
+    let offset = (pos - r.min) / scale;
+    let [ex, ey] = tile.extent();
+    let axis =
+        |v: f32, n: u32, e: i32| (v.floor() as i32).clamp(-e * n as i32, (1 + e) * n as i32 - 1);
+    [axis(offset.x, c.width, ex), axis(offset.y, c.height, ey)]
 }
 impl Editor {
     pub(super) fn transform(&mut self, flip: bool, mut dx: i32, mut dy: i32) {
@@ -103,10 +103,11 @@ impl Editor {
             self.board.panning = Some((pos, Vec2::from(self.session.workspace.pan)));
             return;
         }
+        let local = w.pattern.wrap(p, c.width, c.height).unwrap();
         let f = c.frame(s).unwrap();
         if tool == Tool::Picker {
             let bytes = pixels::composite(c, f);
-            let i = ((p[1] as u32 * c.width + p[0] as u32) * 4) as usize;
+            let i = ((local[1] as u32 * c.width + local[0] as u32) * 4) as usize;
             if bytes[i + 3] > 0 {
                 self.session.workspace.color =
                     format!("#{:02X}{:02X}{:02X}", bytes[i], bytes[i + 1], bytes[i + 2]);
@@ -121,11 +122,11 @@ impl Editor {
         }
         if tool == Tool::ColorSelect {
             self.session.workspace.playing = false;
-            self.pick_selection_color(p);
+            self.pick_selection_color(local);
             return;
         }
         if tool == Tool::Bone {
-            self.begin_bone(c, s, p);
+            self.begin_bone(c, s, local);
             return;
         }
         if matches!(tool, Tool::Move | Tool::Select | Tool::Lasso | Tool::Magic) {
@@ -134,7 +135,7 @@ impl Editor {
                     && w.selection_combine == Combine::Replace
                     && w.region
                         .as_ref()
-                        .is_some_and(|a| a.has(p[0] as u32, p[1] as u32)));
+                        .is_some_and(|a| a.has(local[0] as u32, local[1] as u32)));
             let shape = match tool {
                 Tool::Lasso => Shape::Lasso,
                 Tool::Select if w.selection_shape == Shape::Lasso => Shape::Rectangle,
@@ -163,6 +164,7 @@ impl Editor {
         let pixel_perfect =
             w.pixel_perfect && w.size == 1 && matches!(tool, Tool::Pencil | Tool::Eraser);
         let gradient = (tool == Tool::Gradient).then(|| pixels::Gradient {
+            pattern: w.pattern,
             from: p,
             to: p,
             start_color: w.color.clone(),
@@ -171,6 +173,7 @@ impl Editor {
             dither: w.dither,
             region: w.region.clone(),
         });
+        let pattern = w.pattern;
         let mask = w.region.clone();
         let original = crate::rig::target(c, s, w.edit_bone.as_deref())
             .unwrap_or_else(|_| f.cels[s.layer].clone());
@@ -180,17 +183,19 @@ impl Editor {
         let color = w.color.clone();
         self.session.workspace.playing = false;
         if ink == Ink::Fill {
-            self.edit(Edit::Paint {
+            self.edit(Edit::PatternStroke(crate::pattern::Stroke {
+                pattern,
                 tool: ink,
                 region: mask,
                 pixel_perfect: false,
                 color,
                 size,
                 points: vec![p],
-            });
+            }));
             return;
         }
         self.board.stroke = Some(BrushStroke {
+            pattern,
             target: s,
             revision: self.session.revision(),
             frame,
@@ -213,7 +218,14 @@ impl Editor {
         let s = self.session.selection();
         let c = &snap.characters[s.character];
         if self.bones.dragging() {
-            self.move_bone(c, s, p);
+            self.move_bone(
+                c,
+                s,
+                [
+                    p[0].clamp(0, c.width as i32 - 1),
+                    p[1].clamp(0, c.height as i32 - 1),
+                ],
+            );
             return;
         }
         if let Some(stroke) = &mut self.board.stroke {
@@ -244,7 +256,7 @@ impl Editor {
                 g.to = p;
                 g.draw(bytes, c.width, c.height)
             } else {
-                pixels::brush(
+                stroke.pattern.brush(
                     bytes,
                     c.width,
                     c.height,
@@ -299,9 +311,16 @@ impl Editor {
                     m.points.pop();
                 }
                 m.points.push(p);
+                let Ok(outline) = self
+                    .session
+                    .workspace
+                    .pattern
+                    .selection_shape(m.shape, &m.points, c.width, c.height)
+                else {
+                    return;
+                };
                 let query = Query {
-                    points: m.points.clone(),
-                    shape: m.shape,
+                    area: Some(outline),
                     painted_only: m.magic,
                     combine: self.session.workspace.selection_combine,
                     ..Default::default()
@@ -346,14 +365,15 @@ impl Editor {
                 if let Some(g) = stroke.gradient {
                     Edit::Gradient(g)
                 } else {
-                    Edit::Paint {
+                    Edit::PatternStroke(crate::pattern::Stroke {
+                        pattern: stroke.pattern,
                         tool: stroke.ink,
                         region: stroke.mask,
                         pixel_perfect: stroke.pixel_perfect,
                         color: stroke.color,
                         size: stroke.size,
                         points: stroke.points,
-                    }
+                    })
                 },
             );
         }
@@ -394,8 +414,10 @@ impl Editor {
         );
         let inner = Rect::from_min_max(pos2(dock.right() + 5., area.top()), area.max);
         let dpi = ctx.pixels_per_point();
-        let fit = (((inner.width() - 53.) * dpi / c.width as f32)
-            .min((inner.height() - 58.) * dpi / c.height as f32))
+        let pattern = self.session.workspace.pattern;
+        let [ex, ey] = pattern.tile.extent();
+        let fit = (((inner.width() - 53.) * dpi / (c.width as f32 * (1 + 2 * ex) as f32))
+            .min((inner.height() - 58.) * dpi / (c.height as f32 * (1 + 2 * ey) as f32)))
         .floor()
         .clamp(1., 48.) as u8;
         self.board.zoom = if self.session.workspace.zoom == 0 {
@@ -406,27 +428,61 @@ impl Editor {
         let scale = self.board.zoom as f32 / dpi;
         let size = vec2(c.width as f32 * scale, c.height as f32 * scale);
         let limit = vec2(
-            ((size.x - inner.width()) / 2. + 36.).max(0.),
-            ((size.y - inner.height()) / 2. + 36.).max(0.),
+            ((size.x * (1 + 2 * ex) as f32 + inner.width()) / 2. - 24.).max(0.),
+            ((size.y * (1 + 2 * ey) as f32 + inner.height()) / 2. - 24.).max(0.),
         );
         let pan = Vec2::from(self.session.workspace.pan).clamp(-limit, limit);
         self.session.workspace.pan = pan.into();
         let min = inner.center() - size * 0.5 + pan;
         let min = pos2((min.x * dpi).round() / dpi, (min.y * dpi).round() / dpi);
         let rect = Rect::from_min_size(min, size);
-        let visible = rect.intersect(inner);
+        let reach = vec2(ex as f32 * size.x, ey as f32 * size.y);
+        let visible = Rect::from_min_max(rect.min - reach, rect.max + reach).intersect(inner);
         let response = ui.interact(visible, ui.id().with("lienzo"), Sense::click_and_drag());
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Lienzo de dibujo"));
         let hover = ui.input(|i| i.pointer.hover_pos());
-        self.board.hover = hover
+        let world_hover = hover
             .filter(|p| visible.contains(*p))
-            .map(|pos| pixel_at(pos, rect, scale, c));
-        if response.hovered() {
-            ctx.set_cursor_icon(if self.session.workspace.tool == Tool::Hand {
-                CursorIcon::Grab
-            } else {
-                CursorIcon::Crosshair
-            });
+            .map(|pos| pixel_at(pos, rect, scale, c, pattern.tile));
+        self.board.hover = world_hover.and_then(|p| pattern.wrap(p, c.width, c.height));
+        if self.board.panning.is_some() {
+            ctx.set_cursor_icon(CursorIcon::Grabbing);
+        } else if self.form.is_none()
+            && !ctx.is_context_menu_open()
+            && hover.is_some_and(|p| inner.contains(p))
+            && self.session.workspace.tool == Tool::Hand
+        {
+            ctx.set_cursor_icon(CursorIcon::Grab);
+        } else if response.hovered()
+            && let Some(pt) = world_hover
+        {
+            let cursor = match self.session.workspace.tool {
+                Tool::Bone if pattern.wrap(pt, c.width, c.height) != Some(pt) => {
+                    CursorIcon::NotAllowed
+                }
+                Tool::Bone => self.bone_cursor(c, s, pt),
+                Tool::Move => {
+                    if self.board.marquee.is_some() {
+                        CursorIcon::Grabbing
+                    } else {
+                        CursorIcon::Grab
+                    }
+                }
+                Tool::Select
+                    if self.session.workspace.selection_combine == Combine::Replace
+                        && self.board.hover.is_some_and(|[x, y]| {
+                            self.session
+                                .workspace
+                                .region
+                                .as_ref()
+                                .is_some_and(|a| a.has(x as u32, y as u32))
+                        }) =>
+                {
+                    CursorIcon::Move
+                }
+                _ => CursorIcon::Crosshair,
+            };
+            ctx.set_cursor_icon(cursor);
         }
         if self.form.is_none() && self.bones.split.is_none() {
             let mut changed = false;
@@ -438,12 +494,13 @@ impl Editor {
                         pressed: true,
                         modifiers,
                     } if self.board.active_button.is_none()
-                        && visible.contains(pos)
+                        && inner.contains(pos)
                         && !dock.contains(pos)
                         && !ctx.is_context_menu_open()
                         && ctx.layer_id_at(pos) == Some(ui.layer_id()) =>
                     {
                         if self.session.workspace.tool == Tool::Bone
+                            && rect.contains(pos)
                             && button == PointerButton::Secondary
                             && modifiers.is_none()
                         {
@@ -453,7 +510,7 @@ impl Editor {
                             ctx.request_repaint();
                             continue;
                         }
-                        let pt = pixel_at(pos, rect, scale, c);
+                        let pt = pixel_at(pos, rect, scale, c, pattern.tile);
                         let column = match button {
                             PointerButton::Primary => 0,
                             PointerButton::Secondary => 1,
@@ -468,6 +525,12 @@ impl Editor {
                         else {
                             continue;
                         };
+                        if tool != Tool::Hand
+                            && (!visible.contains(pos)
+                                || (tool == Tool::Bone && !rect.contains(pos)))
+                        {
+                            continue;
+                        }
                         self.board.active_button = Some(button);
                         self.begin_mark(pt, pos, tool);
                         self.move_mark(&ctx, pt, pos);
@@ -479,7 +542,7 @@ impl Editor {
                             || self.board.panning.is_some()
                             || self.bones.dragging() =>
                     {
-                        self.move_mark(&ctx, pixel_at(pos, rect, scale, c), pos);
+                        self.move_mark(&ctx, pixel_at(pos, rect, scale, c, pattern.tile), pos);
                         changed = true;
                     }
                     Event::PointerButton {
@@ -488,7 +551,7 @@ impl Editor {
                         button,
                         ..
                     } if self.board.active_button == Some(button) => {
-                        self.move_mark(&ctx, pixel_at(pos, rect, scale, c), pos);
+                        self.move_mark(&ctx, pixel_at(pos, rect, scale, c, pattern.tile), pos);
                         self.finish_mark();
                         self.board.active_button = None;
                         changed = true;
@@ -516,7 +579,16 @@ impl Editor {
             }
         }
         let pen = painter.with_clip_rect(inner.intersect(area));
-        checker(&pen, rect, (scale * 3.).max(3.));
+        let mut tiles = Vec::new();
+        for j in -ey..=ey {
+            for i in -ex..=ex {
+                let tile = rect.translate(vec2(i as f32 * size.x, j as f32 * size.y));
+                if tile.intersects(inner) {
+                    tiles.push(tile);
+                    checker(&pen, tile, (scale * 3.).max(3.));
+                }
+            }
+        }
         let fresh = self.session.snapshot();
         let c = &fresh.characters[s.character];
         let ghosts = if !self.session.workspace.playing {
@@ -538,7 +610,9 @@ impl Editor {
                     },
                     if g.previous { 1 } else { 2 },
                 );
-                pen.image(id, rect, UV, Color32::from_white_alpha(g.alpha));
+                for &tile in &tiles {
+                    pen.image(id, tile, UV, Color32::from_white_alpha(g.alpha));
+                }
             }
         };
         if !front {
@@ -552,64 +626,115 @@ impl Editor {
             .map(|t| t.id())
             .or(bone_preview)
             .unwrap_or_else(|| self.texture(&ctx, &fresh, s, 0));
-        pen.image(id, rect, UV, Color32::WHITE);
+        for &tile in &tiles {
+            pen.image(id, tile, UV, Color32::WHITE);
+        }
         if front {
             draw_ghosts(self);
         }
-        if self.session.workspace.grid && scale >= 3. {
-            let stroke = egui_stroke(0.6, Color32::from_rgba_unmultiplied(191, 173, 157, 46));
-            for x in 1..c.width {
-                let px = rect.left() + x as f32 * scale;
-                pen.line_segment([pos2(px, rect.top()), pos2(px, rect.bottom())], stroke);
+        for &rect in &tiles {
+            if self.session.workspace.grid && scale >= 3. {
+                let stroke = egui_stroke(0.6, Color32::from_rgba_unmultiplied(191, 173, 157, 46));
+                for x in 1..c.width {
+                    let px = rect.left() + x as f32 * scale;
+                    pen.line_segment([pos2(px, rect.top()), pos2(px, rect.bottom())], stroke);
+                }
+                for y in 1..c.height {
+                    let py = rect.top() + y as f32 * scale;
+                    pen.line_segment([pos2(rect.left(), py), pos2(rect.right(), py)], stroke);
+                }
             }
-            for y in 1..c.height {
-                let py = rect.top() + y as f32 * scale;
-                pen.line_segment([pos2(rect.left(), py), pos2(rect.right(), py)], stroke);
+            pen.rect_stroke(
+                rect,
+                0,
+                egui_stroke(1., Color32::from_rgb(112, 97, 91)),
+                StrokeKind::Outside,
+            );
+        }
+        if pattern.tile != Axes::Off {
+            pen.rect_stroke(rect, 0, egui_stroke(1.4, ACCENT), StrokeKind::Outside);
+        }
+        if pattern.mirror != Axes::Off || pattern.radial > 1 {
+            let [x, y] = pattern.center2(c.width, c.height);
+            let pivot = rect.min + vec2((x + 1) as f32, (y + 1) as f32) * (scale / 2.);
+            let stroke = egui_stroke(1., Color32::from_rgba_unmultiplied(255, 171, 94, 160));
+            if pattern.mirror.x() {
+                pen.extend(eframe::egui::Shape::dashed_line(
+                    &[pos2(pivot.x, rect.top()), pos2(pivot.x, rect.bottom())],
+                    stroke,
+                    4.,
+                    4.,
+                ));
+            }
+            if pattern.mirror.y() {
+                pen.extend(eframe::egui::Shape::dashed_line(
+                    &[pos2(rect.left(), pivot.y), pos2(rect.right(), pivot.y)],
+                    stroke,
+                    4.,
+                    4.,
+                ));
+            }
+            if pattern.radial > 1 {
+                pen.circle_stroke(pivot, 4., stroke);
             }
         }
-        pen.rect_stroke(
-            rect,
-            0,
-            egui_stroke(1., Color32::from_rgb(112, 97, 91)),
-            StrokeKind::Outside,
-        );
-        for (horizontal, max) in [(true, c.width), (false, c.height)] {
-            let tick = (2f32.powf((48. / scale).max(1.).log2().ceil())) as usize;
-            for value in (0..=max as usize).step_by(tick.max(1)) {
-                let q = value as f32 * scale;
-                let pos = if horizontal {
-                    rect.left_top() + vec2(q, -10.)
-                } else {
-                    rect.left_top() + vec2(-10., q)
-                };
-                pen.text(
-                    pos,
-                    if horizontal {
-                        Align2::CENTER_CENTER
+        if pattern.tile == Axes::Off {
+            for (horizontal, max) in [(true, c.width), (false, c.height)] {
+                let tick = (2f32.powf((48. / scale).max(1.).log2().ceil())) as usize;
+                for value in (0..=max as usize).step_by(tick.max(1)) {
+                    let q = value as f32 * scale;
+                    let pos = if horizontal {
+                        rect.left_top() + vec2(q, -10.)
                     } else {
-                        Align2::RIGHT_CENTER
-                    },
-                    value,
-                    mono(9.),
-                    MUTED,
-                );
+                        rect.left_top() + vec2(-10., q)
+                    };
+                    pen.text(
+                        pos,
+                        if horizontal {
+                            Align2::CENTER_CENTER
+                        } else {
+                            Align2::RIGHT_CENTER
+                        },
+                        value,
+                        mono(9.),
+                        MUTED,
+                    );
+                }
             }
         }
-        if let Some(mask) = &self.session.workspace.region {
-            super::selection_tools::draw_contour(&pen, rect, scale, mask, c.width, c.height);
+        if let Some(mask) = &self.session.workspace.region
+            && !tiles.is_empty()
+        {
+            let time = ctx.input(|i| i.time);
+            for &tile in &tiles {
+                self.board.outline.paint(&pen, tile, scale, mask, time);
+            }
+            if mask.bounds().is_some() {
+                ctx.request_repaint_after(Duration::from_millis(80));
+            }
         }
         self.draw_bone(&pen, rect, scale, c, s);
-        if let Some([x, y]) = self.board.hover
+        if let Some([x, y]) = world_hover
             && matches!(self.session.workspace.tool, Tool::Pencil | Tool::Eraser)
         {
             let n = self.session.workspace.size as i32;
             let off = (n - 1) / 2;
-            let r = Rect::from_min_size(
-                rect.min + vec2((x - off) as f32 * scale, (y - off) as f32 * scale),
-                Vec2::splat(n as f32 * scale),
-            )
-            .intersect(rect);
-            pen.rect_stroke(r, 0, egui_stroke(1., TEXT), StrokeKind::Inside);
+            let mut previews = Vec::new();
+            pattern.images([x, y], c.width, c.height, |center| {
+                if !previews.contains(&center) {
+                    previews.push(center);
+                }
+            });
+            for tile in &tiles {
+                for &[px, py] in &previews {
+                    let ring = Rect::from_min_size(
+                        tile.min + vec2((px - off) as f32, (py - off) as f32) * scale,
+                        Vec2::splat(n as f32 * scale),
+                    )
+                    .intersect(*tile);
+                    pen.rect_stroke(ring, 0, egui_stroke(1., TEXT), StrokeKind::Inside);
+                }
+            }
         }
         painter.rect_filled(dock, 6, RAISED);
         painter.rect_stroke(dock, 6, egui_stroke(1., EDGE), StrokeKind::Inside);

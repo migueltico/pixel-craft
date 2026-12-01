@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent;
+mod catalog;
 mod controls;
 mod edit;
 mod effects;
@@ -9,6 +10,7 @@ mod export;
 mod mcp;
 mod onion;
 mod palettes;
+mod pattern;
 mod pixels;
 mod project;
 mod rig;

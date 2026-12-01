@@ -16,6 +16,10 @@ pub struct Step {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Edit {
+    SetCanvasDefault {
+        width: u32,
+        height: u32,
+    },
     /// Replace a rectangle on the active layer with raw RGBA8 in row-major order, encoded as base64.
     SetPixels {
         x: u32,
@@ -35,7 +39,13 @@ pub enum Edit {
         to: [i32; 2],
     },
     /// Replace the named group's pixels with the active selection or capsule.
+    SetBoneEnvelope {
+        name: String,
+        envelope: crate::rig::Influence,
+    },
     AssignBone {
+        #[serde(default)]
+        envelope: Option<crate::rig::Influence>,
         name: String,
         area: Option<crate::selection::Area>,
         reach: Option<u8>,
@@ -95,6 +105,7 @@ pub enum Edit {
         preset: String,
     },
     Gradient(pixels::Gradient),
+    PatternStroke(crate::pattern::Stroke),
     Paint {
         tool: Ink,
         region: Option<crate::selection::Area>,
@@ -118,6 +129,47 @@ pub enum Edit {
         width: u32,
         #[schemars(range(min = 1, max = 128))]
         height: u32,
+    },
+    CreateSprite {
+        name: String,
+        width: u32,
+        height: u32,
+        folder: Option<u32>,
+    },
+    SetFolder {
+        id: Option<u32>,
+        parent: Option<u32>,
+        name: String,
+    },
+    RemoveFolder {
+        id: u32,
+    },
+    MoveSprite {
+        folder: Option<u32>,
+        before: Option<usize>,
+    },
+    MoveClip {
+        sprite: usize,
+        before: Option<usize>,
+    },
+    SetPaletteGroup {
+        original: Option<String>,
+        name: String,
+    },
+    RemovePaletteGroup {
+        name: String,
+    },
+    MovePaletteGroup {
+        name: String,
+        before: Option<String>,
+    },
+    MoveSwatch {
+        color: String,
+        group: Option<String>,
+        before: Option<String>,
+    },
+    RemoveSwatch {
+        color: String,
     },
     CopyCharacter {
         name: String,
@@ -211,6 +263,7 @@ impl Edit {
     pub fn with_selection(mut self, active: Option<&crate::selection::Area>) -> Self {
         let target = match &mut self {
             Self::Paint { region, .. }
+            | Self::PatternStroke(crate::pattern::Stroke { region, .. })
             | Self::Transform { region, .. }
             | Self::Gradient(pixels::Gradient { region, .. }) => region,
             Self::CreateBoneChain(chain) => &mut chain.area,
@@ -236,7 +289,7 @@ pub enum FrameMode {
 pub fn insert_character(p: &mut Project, mut c: Character) -> Result<Selection> {
     c.name = unique(&c.name, p.characters.iter().map(|c| c.name.as_str()))?;
     if p.characters.len() >= 64 {
-        return Err("El proyecto ya tiene 64 personajes.".into());
+        return Err("El proyecto ya tiene 64 sprites.".into());
     }
     p.characters.push(c);
     Ok(Selection {
@@ -257,12 +310,55 @@ pub fn apply_target(
 ) -> Result<Selection> {
     p.check_selection(s)?;
     match op {
+        Edit::SetCanvasDefault { width, height } => {
+            dimensions(width, height)?;
+            p.canvas_default = Some([width, height]);
+        }
         Edit::RenameProject { name: value } => p.name = name(&value)?,
-        Edit::SavePalette { name } => crate::palettes::save(&mut p.palettes, &name, &p.palette)?,
-        Edit::UsePalette { name } => p.palette = crate::palettes::lookup(&p.palettes, &name)?,
+        Edit::SavePalette { name } => {
+            crate::palettes::save(&mut p.palettes, &name, &p.palette, &p.palette_groups)?
+        }
+        Edit::UsePalette { name } => {
+            let pal = crate::palettes::lookup(&p.palettes, &name)?;
+            p.palette = pal.colors;
+            p.palette_groups = pal.groups;
+        }
+        Edit::SetPaletteGroup { original, name } => {
+            crate::palettes::group(p, original.as_deref(), &name)?
+        }
+        Edit::RemovePaletteGroup { name } => crate::palettes::remove_group(p, &name)?,
+        Edit::MovePaletteGroup { name, before } => {
+            crate::palettes::move_group(p, &name, before.as_deref())?
+        }
+        Edit::MoveSwatch {
+            color,
+            group,
+            before,
+        } => crate::palettes::move_swatch(p, &color, group.as_deref(), before.as_deref())?,
+        Edit::RemoveSwatch { color } => crate::palettes::remove_swatch(p, &color)?,
+        Edit::SetFolder { id, parent, name } => crate::catalog::folder(p, id, parent, &name)?,
+        Edit::RemoveFolder { id } => crate::catalog::dissolve(p, id)?,
+        Edit::MoveSprite { folder, before } => {
+            return crate::catalog::move_sprite(p, s, folder, before);
+        }
+        Edit::MoveClip { sprite, before } => {
+            return crate::catalog::move_clip(p, s, sprite, before);
+        }
+        Edit::CreateSprite {
+            name,
+            width,
+            height,
+            folder,
+        } => {
+            crate::catalog::path(p, folder)?;
+            let mut c = Character::new(&name, width, height)?;
+            c.folder = folder;
+            return insert_character(p, c);
+        }
         Edit::SetPalette { colors } => {
             crate::palettes::validate_colors(&colors)?;
             p.palette = colors;
+            p.palette_groups.clear();
         }
         Edit::AddSwatch { color } => {
             rgb(&color)?;
@@ -294,7 +390,7 @@ pub fn apply_target(
         }
         Edit::RemoveCharacter => {
             if p.characters.len() == 1 {
-                return Err("El proyecto necesita al menos un personaje.".into());
+                return Err("El proyecto necesita al menos un sprite.".into());
             }
             p.characters.remove(s.character);
             s = Selection {
@@ -304,6 +400,7 @@ pub fn apply_target(
         }
         raster @ (Edit::SetPixels { .. }
         | Edit::Paint { .. }
+        | Edit::PatternStroke(_)
         | Edit::Gradient(_)
         | Edit::Transform { .. }) => {
             let c = &mut p.characters[s.character];
@@ -332,9 +429,26 @@ fn edit_character(c: &mut Character, mut s: Selection, op: Edit) -> Result<Selec
             editable(c, s)?;
             crate::rig::move_joint(c, s, &name, joint, to)?;
         }
-        Edit::AssignBone { name, area, reach } => {
+        Edit::SetBoneEnvelope { name, envelope } => {
             editable(c, s)?;
-            crate::rig::assign(c, s, &name, area.as_ref(), reach)?;
+            if !envelope.valid() {
+                return Err("Los radios admiten entre 0 y 64 px.".into());
+            }
+            crate::rig::find(c, s.layer, &name)?;
+            c.bones
+                .iter_mut()
+                .find(|b| b.name == name)
+                .unwrap()
+                .envelope = Some(envelope);
+        }
+        Edit::AssignBone {
+            name,
+            area,
+            reach,
+            envelope,
+        } => {
+            editable(c, s)?;
+            crate::rig::assign(c, s, &name, area.as_ref(), reach, envelope)?;
         }
         Edit::RenameBone { name, new } => {
             editable(c, s)?;
@@ -463,6 +577,11 @@ fn edit_character(c: &mut Character, mut s: Selection, op: Edit) -> Result<Selec
                 target[offset..offset + n].copy_from_slice(&pixels[src..src + n]);
             }
         }
+        Edit::PatternStroke(stroke) => {
+            editable(c, s)?;
+            let (w, h) = (c.width, c.height);
+            stroke.draw(c.frame_mut(s)?.cels[s.layer].write(), w, h)?;
+        }
         Edit::Gradient(g) => {
             editable(c, s)?;
             let (w, h) = (c.width, c.height);
@@ -546,7 +665,7 @@ fn edit_character(c: &mut Character, mut s: Selection, op: Edit) -> Result<Selec
         }
         Edit::AddLayer { name: label } => {
             if c.layers.len() >= 16 {
-                return Err("El personaje ya tiene 16 capas.".into());
+                return Err("El sprite ya tiene 16 capas.".into());
             }
             let plane = Cel::blank(c.width, c.height);
             let layer = Layer {
@@ -588,7 +707,7 @@ fn edit_character(c: &mut Character, mut s: Selection, op: Edit) -> Result<Selec
         }
         Edit::DuplicateLayer { name: label } => {
             if c.layers.len() >= 16 {
-                return Err("Un personaje admite 16 capas.".into());
+                return Err("Un sprite admite 16 capas.".into());
             }
             let mut copy = c.layers[s.layer].clone();
             copy.name = name(&label)?;
@@ -602,7 +721,7 @@ fn edit_character(c: &mut Character, mut s: Selection, op: Edit) -> Result<Selec
         }
         Edit::RemoveLayer => {
             if c.layers.len() == 1 {
-                return Err("Conserva al menos una capa en el personaje.".into());
+                return Err("Conserva al menos una capa en el sprite.".into());
             }
             let orphans = c
                 .bones

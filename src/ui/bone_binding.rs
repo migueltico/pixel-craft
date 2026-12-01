@@ -156,6 +156,7 @@ impl Editor {
                     self.after_edit();
                     self.session.workspace.rig_mode = RigMode::Edit;
                     self.session.workspace.active_bone = Some(name);
+                    self.session.workspace.active_joint = Some(crate::rig::Joint::Head);
                     self.bones.cancel_drag();
                     return;
                 }
@@ -164,29 +165,95 @@ impl Editor {
         }
         self.bones.split = Some(d);
     }
-    pub(super) fn capture_controls(&mut self, ui: &mut Ui) {
+    pub(super) fn capture_controls(&mut self, ui: &mut Ui, existing: bool) {
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.bones.capture_area, false, "Selección exacta")
-                .on_hover_text("Vincular los píxeles pintados de la selección actual.");
+                .on_hover_text("Vincular los píxeles pintados de la selección.");
             ui.selectable_value(&mut self.bones.capture_area, true, "Área del hueso")
-                .on_hover_text("Capturar píxeles alrededor de todo el tramo y sus puntas.");
+                .on_hover_text("Vincular los píxeles dentro del perfil del tramo.");
         });
-        if self.bones.capture_area {
-            ui.add(Slider::new(&mut self.bones.reach, 1..=32).text("Alcance px"))
-                .on_hover_text("Distancia máxima de captura desde el eje del hueso.");
+        if !self.bones.capture_area {
+            return;
+        }
+        let e = &mut self.bones.envelope;
+        let mut commit = false;
+        let j = if existing {
+            self.session.workspace.active_joint
+        } else {
+            None
+        };
+        for (joint, v, title) in [
+            (crate::rig::Joint::Head, &mut e.head, "Radio del origen"),
+            (crate::rig::Joint::Tip, &mut e.tip, "Radio de la punta"),
+        ] {
+            if j.is_none() || j == Some(joint) {
+                let r = ui.add(Slider::new(v, 0..=64).text(title).suffix(" px"));
+                commit |= r.drag_stopped() || r.changed() && !r.dragged();
+            }
+        }
+        use crate::rig::Cap;
+        let caps = [
+            (Cap::Round, "Redondo"),
+            (Cap::Flat, "Recto"),
+            (Cap::Square, "Cuadrado"),
+            (Cap::Ellipse, "Elipse"),
+        ];
+        ComboBox::from_label("Perfil")
+            .selected_text(caps.iter().find(|(c, _)| *c == e.cap).unwrap().1)
+            .show_ui(ui, |ui| {
+                for (cap, label) in caps {
+                    commit |= ui.selectable_value(&mut e.cap, cap, label).changed();
+                }
+            });
+        let value = *e;
+        self.bones.reach = value.legacy_reach();
+        if commit
+            && existing
+            && let Some(name) = self.session.workspace.active_bone.clone()
+            && {
+                let s = self.session.selection();
+                let c = &self.session.project().characters[s.character];
+                crate::rig::find(c, s.layer, &name).is_ok_and(|b| {
+                    b.envelope
+                        .unwrap_or_else(|| crate::rig::Influence::uniform(b.reach.unwrap_or(4)))
+                        != value
+                })
+            }
+        {
+            self.edit(Edit::SetBoneEnvelope {
+                name,
+                envelope: value,
+            });
         }
     }
 }
-pub(super) fn capsule(p: &Painter, a: Pos2, b: Pos2, r: f32) {
-    let angle = (b - a).angle();
-    let turn = std::f32::consts::PI;
-    let points = (0..=14)
-        .map(|i| b + Vec2::angled(angle - turn * 0.5 + turn * i as f32 / 14.) * r)
-        .chain((0..=14).map(|i| a + Vec2::angled(angle + turn * 0.5 + turn * i as f32 / 14.) * r))
-        .collect();
-    p.add(Shape::convex_polygon(
-        points,
-        Color32::from_rgba_unmultiplied(255, 119, 36, 22),
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(253, 139, 70, 160)),
-    ));
+pub(super) fn influence(
+    p: &Painter,
+    r: Rect,
+    scale: f32,
+    c: &Character,
+    a: [i32; 2],
+    b: [i32; 2],
+    e: crate::rig::Influence,
+) {
+    let mask = crate::selection::Area::from_fn(c.width, c.height, |x, y| {
+        e.contains([x as i32, y as i32], a, b)
+    });
+    if let crate::selection::Area::Pixels { runs } = &mask {
+        for &[y, l, h] in runs {
+            let at = r.min + vec2(l as f32 * scale, y as f32 * scale);
+            p.rect_filled(
+                Rect::from_min_size(at, vec2((h - l + 1) as f32 * scale, scale)),
+                0,
+                Color32::from_rgba_unmultiplied(255, 133, 38, 32),
+            );
+        }
+    }
+    for path in super::outline::paths(&mask) {
+        let points = path
+            .iter()
+            .map(|&[x, y]| r.min + vec2(x as f32, y as f32) * scale)
+            .collect();
+        p.add(Shape::line(points, Stroke::new(1.0_f32, AMBER)));
+    }
 }

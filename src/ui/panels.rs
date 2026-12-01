@@ -131,8 +131,26 @@ impl Editor {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let s = self.session.selection();
                         let c = &self.session.project().characters[s.character];
-                        txt(ui, &c.layers[s.layer].name, body(11.5), MUTED);
+                        txt(
+                            ui,
+                            &format!("Capa · {}", short(&c.layers[s.layer].name, 28)),
+                            body(11.5),
+                            TEXT,
+                        );
+                        if s.clip.is_some() {
+                            ui.separator();
+                            txt(ui, &format!("Cuadro {}", s.frame + 1), mono(11.), AMBER);
+                        }
                         ui.separator();
+                        if let Some(mask) = &self.session.workspace.region {
+                            txt(
+                                ui,
+                                &format!("{} px seleccionados", mask.count()),
+                                body(11.5),
+                                TEXT,
+                            );
+                            ui.separator();
+                        }
                         let coords = self
                             .board
                             .hover
@@ -161,78 +179,50 @@ impl Editor {
             .show(ctx, |ui| {
                 ui.set_min_width(ui.available_width());
                 let full = ui.max_rect();
-                let palette_h = if full.height() < 520. { 129. } else { 160. };
-                let top =
-                    Rect::from_min_max(full.min, pos2(full.right(), full.bottom() - palette_h));
-                let mut top_ui = ui.new_child(UiBuilder::new().id_salt("lista").max_rect(top));
-                top_ui.set_clip_rect(top.intersect(ui.clip_rect()));
+                let max = (full.height() - 110.).max(100.);
+                let h = self
+                    .swatches
+                    .height
+                    .unwrap_or((full.height() * 0.35).clamp(185., 340.))
+                    .clamp(100., max);
+                let y = full.bottom() - h;
+                let top = Rect::from_min_max(full.min, pos2(full.right(), y - 5.));
+                let mut tree = ui.new_child(
+                    UiBuilder::new()
+                        .id_salt("biblioteca de sprites")
+                        .max_rect(top),
+                );
+                tree.set_clip_rect(top.intersect(ui.clip_rect()));
                 ScrollArea::vertical()
-                    .id_salt("assets")
+                    .id_salt("árbol del proyecto")
                     .auto_shrink([false, false])
-                    .show(&mut top_ui, |ui| {
-                        self.character_tree(ui,ctx,&p,s);
-                    });
-                let mut palette = ui.new_child(UiBuilder::new().id_salt("paleta").max_rect(
-                    Rect::from_min_max(pos2(full.left(), top.bottom() + 6.), full.max),
-                ));
-                let ui = &mut palette;
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.menu_button("Paletas",|ui|{
-                        for &(name,_) in crate::palettes::PRESETS{if menu(ui,name){self.edit(Edit::UsePalette{name:name.into()});}}
-                        if !p.palettes.is_empty(){ui.separator();}
-                        for palette in &p.palettes{if menu(ui,&palette.name){self.edit(Edit::UsePalette{name:palette.name.clone()});}}
-                        ui.separator();if menu(ui,"Guardar paleta propia…"){self.begin(Kind::Palette);}
-                    }).response.on_hover_text("Elige muestras del proyecto o guarda una paleta propia.");
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icon(ui, Icon::Plus, "Añadir color", false).clicked() {
-                            self.begin(Kind::Color);
-                        }
-                    });
-                });
-                let width = (ui.available_width() - 5. * 5.) / 6.;
-                let swatch_h = if palette_h < 140. { 18. } else { 23. };
-                ScrollArea::vertical()
-                    .id_salt("muestras")
-                    .max_height(swatch_h * 3. + 10.)
-                    .show(ui, |ui| {
-                        for row in p.palette.chunks(6) {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 5.;
-                                for hex in row {
-                                    let (r, res) = ui
-                                        .allocate_exact_size(vec2(width, swatch_h), Sense::click());
-                                    ui.painter().rect_filled(r, 3, color(hex));
-                                    if hex.eq_ignore_ascii_case(&self.session.workspace.color)
-                                        || res.has_focus()
-                                    {
-                                        ui.painter().rect_stroke(
-                                            r.shrink(1.),
-                                            3,
-                                            Stroke::new(1.4_f32, TEXT),
-                                            StrokeKind::Inside,
-                                        );
-                                    }
-                                    accessible(&res, hex);
-                                    if res.secondary_clicked(){self.session.workspace.secondary=hex.clone();}
-                                    if res.on_hover_text(format!("{hex} · Clic izquierdo para el color principal, derecho para el secundario.")).clicked() {
-                                        self.session.workspace.color = hex.clone();
-                                    }
-                                }
-                            });
-                        }
-                    });
-                if button(
-                    ui,
-                    Some(Icon::Fill),
-                    &self.session.workspace.color,
-                    "Elegir color de dibujo",
-                    Tone::Quiet,
-                )
-                .clicked()
+                    .show(&mut tree, |ui| self.character_tree(ui, ctx, &p, s));
+                let divider =
+                    Rect::from_min_max(pos2(full.left(), y - 4.), pos2(full.right(), y + 4.));
+                let grip = ui
+                    .interact(divider, ui.id().with("altura de paleta"), Sense::drag())
+                    .on_hover_cursor(CursorIcon::ResizeVertical);
+                ui.painter().hline(
+                    divider.x_range(),
+                    y,
+                    Stroke::new(
+                        if grip.hovered() { 2.0_f32 } else { 1.0_f32 },
+                        if grip.hovered() { ACCENT } else { EDGE },
+                    ),
+                );
+                if grip.dragged()
+                    && let Some(pos) = grip.interact_pointer_pos()
                 {
-                    self.begin(Kind::Color);
+                    self.swatches.height = Some((full.bottom() - pos.y).clamp(100., max));
                 }
+                let area = Rect::from_min_max(pos2(full.left(), y + 8.), full.max);
+                let mut colors = ui.new_child(
+                    UiBuilder::new()
+                        .id_salt("paleta de proyecto")
+                        .max_rect(area),
+                );
+                colors.set_clip_rect(area.intersect(ui.clip_rect()));
+                self.palette_panel(&mut colors, &p);
             });
     }
 }

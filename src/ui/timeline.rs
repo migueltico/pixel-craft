@@ -99,7 +99,8 @@ impl Editor {
                         let toggle=ui.interact(eye,ui.id().with(("ojo pista",layer_id)),Sense::click()).on_hover_text(if layer.visible{"Ocultar capa en todos los cuadros"}else{"Mostrar capa en todos los cuadros"});
                         if toggle.clicked(){self.edit(Edit::LayerVisibility{layer:layer_id,visible:!layer.visible});}
                         pen.with_clip_rect(rect.shrink2(vec2(2.,0.))).text(rect.left_center()+vec2(20.,0.),Align2::LEFT_CENTER,&layer.name,body(11.),tone);
-                        let response=ui.interact(Rect::from_min_max(pos2(rect.left()+20.,rect.top()),rect.max),ui.id().with(("pista",layer_id)),Sense::click()).on_hover_text(format!("Seleccionar la capa {} en el cuadro actual.",layer.name));
+                        let response=ui.interact(Rect::from_min_max(pos2(rect.left()+20.,rect.top()),rect.max),ui.id().with(("pista",layer_id)),Sense::click_and_drag()).on_hover_text(format!("Seleccionar la capa {} en el cuadro actual.",layer.name));
+                        accessible(&response,&format!("Pista {}",layer.name));self.layer_drag(ui,&response,s,layer_id);
                         if response.clicked(){self.select(Selection{layer:layer_id,..s});}
                     }
                     let available=ui.available_width().max(1.);
@@ -181,6 +182,7 @@ impl Editor {
                                     }
                                 }
                                 resp.context_menu(|ui| {
+                                    ui.strong(format!("{} / {} · Cuadro {}",c.name,clip.name,i+1));ui.separator();
                                     if ui.button("Duplicar cuadro").clicked(){ui.close_menu();self.select(target);self.add_frame(FrameMode::Copy);}
                                     if ui.button("Insertar cuadro vacío").clicked(){ui.close_menu();self.select(target);self.add_frame(FrameMode::Blank);}
                                     if ui.add_enabled(clip.frames.len()>1,Button::new("Eliminar cuadro…")).clicked(){ui.close_menu();self.select(target);self.begin(Kind::RemoveFrame);}
