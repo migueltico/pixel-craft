@@ -1,0 +1,334 @@
+use crate::{
+    edit::Step, example, export, pixels, project::*, session::Session, storage,
+    workspace::Workspace,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use schemars::JsonSchema;
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::{io::Cursor, path::PathBuf};
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Empty {}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct New {
+    name: String,
+    character: String,
+    #[schemars(range(min = 1, max = 128))]
+    width: u32,
+    #[schemars(range(min = 1, max = 128))]
+    height: u32,
+    #[serde(default)]
+    discard_unsaved: bool,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Replace {
+    #[serde(default)]
+    discard_unsaved: bool,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Open {
+    path: PathBuf,
+    #[serde(default)]
+    discard_unsaved: bool,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PathArg {
+    path: PathBuf,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Save {
+    path: Option<PathBuf>,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Target {
+    selection: Selection,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Batch {
+    expected_revision: Option<u64>,
+    #[schemars(length(min = 1, max = 256))]
+    steps: Vec<Step>,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct History {
+    redo: bool,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReadFrame {
+    selection: Option<Selection>,
+    /// Omit to composite visible layers. Specify a zero-based index to inspect a raw layer.
+    layer: Option<usize>,
+    #[schemars(range(min = 1, max = 16))]
+    scale: Option<u32>,
+    /// Include exact RGBA8 bytes as base64 along with the PNG preview.
+    #[serde(default)]
+    include_rgba: bool,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Export {
+    directory: PathBuf,
+    selection: Option<Selection>,
+    options: export::Options,
+}
+fn schema<T: JsonSchema>() -> Value {
+    let mut config = schemars::r#gen::SchemaSettings::draft07();
+    config.inline_subschemas = true;
+    config.meta_schema = None;
+    serde_json::to_value(config.into_generator().into_root_schema_for::<T>()).unwrap()
+}
+fn tool<T: JsonSchema>(name: &str, description: &str) -> Value {
+    json!({"name":name,"description":description,"inputSchema":schema::<T>()})
+}
+pub fn tools() -> Vec<Value> {
+    let mut workspace = tool::<Workspace>(
+        "set_workspace",
+        "Change any supplied editor controls, including tool, drawing color, brush size, onion skin, zoom, canvas button/modifier bindings, inspector and playback. Other controls keep their current values.",
+    );
+    workspace["inputSchema"]
+        .as_object_mut()
+        .unwrap()
+        .remove("required");
+    vec![
+        tool::<Empty>(
+            "project_info",
+            "Inspect the current project, characters, layers, ordered clips and frame durations, selection, revision, palette, file and editor controls. All indices start at zero. A null clip selects the base pose.",
+        ),
+        tool::<New>(
+            "new_project",
+            "Create a project with a first blank character. Use discard_unsaved=true to replace a dirty project intentionally.",
+        ),
+        tool::<Replace>(
+            "load_example",
+            "Open the editable Bosque de Ámbar example. Use discard_unsaved=true when intentionally replacing an unsaved project.",
+        ),
+        tool::<Open>(
+            "open_project",
+            "Open a local .pixelcraft project. Use an absolute path.",
+        ),
+        tool::<Save>(
+            "save_project",
+            "Write the project atomically. Supply an absolute .pixelcraft path for Save As, or omit it to save to the current file.",
+        ),
+        tool::<Target>(
+            "select_context",
+            "Select a character, animation or base pose, frame and drawing layer in the visible editor.",
+        ),
+        tool::<Batch>(
+            "apply_edits",
+            "Apply 1–256 operations atomically as one undo step. Each step can select its target. Later steps inherit the preceding selection. Use paint for strokes or set_pixels for exact RGBA8 rectangles. expected_revision guards against concurrent document edits.",
+        ),
+        tool::<History>(
+            "history",
+            "Undo one change with redo=false or redo one change with redo=true. Shares history with the desktop editor.",
+        ),
+        tool::<ReadFrame>(
+            "read_frame",
+            "Render a frame as a PNG image. Use include_rgba=true for lossless programmatic pixel inspection. scale is an integer from 1 to 16.",
+        ),
+        tool::<Empty>(
+            "capture_editor",
+            "Capture the current native editor window as a PNG image. Available when connected to the desktop.",
+        ),
+        tool::<PathArg>(
+            "import_png",
+            "Import a PNG up to 128 by 128 pixels as a new character and select its editable base.",
+        ),
+        tool::<Export>(
+            "export_atlas",
+            "Write sprites.png, animaciones.json and optionally Godot SpriteFrames in a fresh subfolder of the given absolute directory. Returns the final folder.",
+        ),
+        workspace,
+    ]
+}
+fn args<T: DeserializeOwned>(v: Value) -> Result<T> {
+    serde_json::from_value(v).map_err(|e| e.to_string())
+}
+fn permit_replace(s: &Session, discard: bool) -> Result<()> {
+    if s.dirty() && !discard {
+        Err("Hay cambios pendientes. Guarda el proyecto o indica discard_unsaved=true.".into())
+    } else {
+        Ok(())
+    }
+}
+fn absolute(path: PathBuf) -> Result<PathBuf> {
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Err("Indica una ruta absoluta.".into())
+    }
+}
+fn detail(s: &Session) -> Value {
+    let p = s.project();
+    let characters:Vec<_>=p.characters.iter().enumerate().map(|(i,c)|{
+        let clips:Vec<_>=c.clips.iter().enumerate().map(|(j,a)|{
+            let mut start_ms = 0;
+            let frames: Vec<_> = a.frames.iter().map(|frame| {
+                let start = start_ms;
+                start_ms += frame.duration_ms;
+                json!({"start_ms":start,"duration_ms":frame.duration_ms,"phase":frame.phase})
+            }).collect();
+            json!({"index":j,"name":a.name,"guide":a.guide,"frames":frames,"tags":a.tags,"frame_count":a.frames.len(),"total_ms":a.total_ms(),"average_fps":a.average_fps()})
+        }).collect();
+        json!({"index":i,"name":c.name,"width":c.width,"height":c.height,"layers":c.layers,"clips":clips})
+    }).collect();
+    json!({"name":p.name,"version":p.version,"palette":p.palette,"palettes":p.palettes,"palette_presets":crate::palettes::PRESETS.iter().map(|v|v.0).collect::<Vec<_>>(),"characters":characters,"file":s.file,"dirty":s.dirty(),"selection":s.selection(),"revision":s.revision(),"can_undo":s.can_undo(),"can_redo":s.can_redo(),"workspace":s.workspace})
+}
+fn text_result(v: Value) -> Value {
+    json!({"content":[{"type":"text","text":v.to_string()}],"isError":false})
+}
+pub fn call(s: &mut Session, method: &str, arguments: Value) -> Result<Value> {
+    match method {
+        "capture_editor" => {
+            return Err("La captura de ventana requiere una sesión de escritorio.".into());
+        }
+        "project_info" => {
+            args::<Empty>(arguments)?;
+            return Ok(text_result(detail(s)));
+        }
+        "new_project" => {
+            let a: New = args(arguments)?;
+            permit_replace(s, a.discard_unsaved)?;
+            s.replace(
+                Project::new(&a.name, Character::new(&a.character, a.width, a.height)?)?,
+                Selection::default(),
+                None,
+                true,
+            )?;
+        }
+        "load_example" => {
+            let a: Replace = args(arguments)?;
+            permit_replace(s, a.discard_unsaved)?;
+            s.replace(example::project(), example::selection(), None, false)?;
+        }
+        "open_project" => {
+            let a: Open = args(arguments)?;
+            permit_replace(s, a.discard_unsaved)?;
+            s.open(&absolute(a.path)?)?;
+        }
+        "save_project" => {
+            let a: Save = args(arguments)?;
+            let path = absolute(
+                a.path
+                    .or_else(|| s.file.clone())
+                    .ok_or("Indica la ruta del nuevo archivo .pixelcraft.")?,
+            )?;
+            if !path
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("pixelcraft"))
+            {
+                return Err("Usa la extensión .pixelcraft.".into());
+            }
+            s.save(&path)?;
+        }
+        "select_context" => {
+            let a: Target = args(arguments)?;
+            s.select(a.selection)?;
+            s.workspace.playing = false;
+        }
+        "apply_edits" => {
+            let a: Batch = args(arguments)?;
+            if a.expected_revision.is_some_and(|r| r != s.revision()) {
+                return Err(
+                    "El documento cambió. Consulta project_info y actualiza expected_revision."
+                        .into(),
+                );
+            }
+            s.batch(a.steps)?;
+            s.workspace.playing = false;
+        }
+        "history" => {
+            let a: History = args(arguments)?;
+            s.travel(a.redo)?;
+        }
+        "import_png" => {
+            let a: PathArg = args(arguments)?;
+            s.import(s.selection(), storage::import_png(&absolute(a.path)?)?)?;
+        }
+        "set_workspace" => {
+            let target = s.selection();
+            if arguments.get("playing") == Some(&Value::Bool(true))
+                && !target.clip.is_some_and(|i| {
+                    s.project().characters[target.character].clips[i]
+                        .frames
+                        .len()
+                        > 1
+                })
+            {
+                return Err(
+                    "Selecciona una animación con al menos dos cuadros para reproducirla.".into(),
+                );
+            }
+            s.patch_workspace(arguments)?;
+        }
+        "export_atlas" => {
+            let a: Export = args(arguments)?;
+            let out = export::write_atlas(
+                &absolute(a.directory)?,
+                s.project(),
+                a.selection.unwrap_or(s.selection()),
+                &a.options,
+            )?;
+            return Ok(text_result(json!({"directory":out})));
+        }
+        "read_frame" => {
+            let a: ReadFrame = args(arguments)?;
+            let cursor = a.selection.unwrap_or(s.selection());
+            s.project().check_selection(cursor)?;
+            let c = &s.project().characters[cursor.character];
+            let f = c.frame(cursor).unwrap();
+            let raw = match a.layer {
+                None => pixels::composite(c, f),
+                Some(i) => f
+                    .cels
+                    .get(i)
+                    .ok_or("La capa no existe.")?
+                    .0
+                    .as_ref()
+                    .clone(),
+            };
+            let scale = a.scale.unwrap_or(1);
+            if !(1..=16).contains(&scale) {
+                return Err("La escala admite valores de 1 a 16.".into());
+            }
+            let mut meta = json!({"width":c.width,"height":c.height,"duration_ms":f.duration_ms,"selection":cursor,"revision":s.revision()});
+            if a.include_rgba {
+                meta["rgba"] = json!(STANDARD.encode(&raw));
+            }
+            let rgba = image::RgbaImage::from_raw(c.width, c.height, raw)
+                .ok_or("Dimensiones de fotograma inválidas.")?;
+            let bitmap = if scale == 1 {
+                rgba
+            } else {
+                image::imageops::resize(
+                    &rgba,
+                    c.width * scale,
+                    c.height * scale,
+                    image::imageops::FilterType::Nearest,
+                )
+            };
+            let mut png = Cursor::new(vec![]);
+            bitmap
+                .write_to(&mut png, image::ImageFormat::Png)
+                .map_err(|e| e.to_string())?;
+            return Ok(
+                json!({"content":[{"type":"text","text":meta.to_string()},{"type":"image","mimeType":"image/png","data":STANDARD.encode(png.into_inner())}],"isError":false}),
+            );
+        }
+        _ => return Err(format!("Herramienta desconocida: {method}")),
+    }
+    Ok(text_result(
+        json!({"revision":s.revision(),"selection":s.selection(),"dirty":s.dirty(),"file":s.file}),
+    ))
+}

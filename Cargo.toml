@@ -1,0 +1,26 @@
+[package]
+name = "pixel-craft"
+version = "0.2.0"
+edition = "2024"
+description = "Editor de animaciones pixel art para videojuegos"
+
+[dependencies]
+base64 = "0.22"
+dirs = "6"
+eframe = { version = "=0.31.1", default-features = false, features = ["default_fonts","glow","x11","accesskit"] }
+getrandom = "0.4"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rfd = "0.17"
+schemars = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+
+[profile.release]
+strip = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
