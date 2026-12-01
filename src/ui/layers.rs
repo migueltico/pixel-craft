@@ -7,7 +7,7 @@ impl Editor {
         ui.horizontal(|ui| {
             line_title(ui, "Capas del personaje");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if icon(ui, 0xe710, "Añadir capa", false).clicked() {
+                if icon(ui, Icon::Plus, "Añadir capa", false).clicked() {
                     self.begin(Kind::Layer);
                 }
             });
@@ -22,8 +22,17 @@ impl Editor {
                         } else {
                             "Mostrar esta capa en todos los cuadros del personaje"
                         };
-                        if icon(ui, if layer.visible { 0xe890 } else { 0xed1a }, tip, false)
-                            .clicked()
+                        if icon(
+                            ui,
+                            if layer.visible {
+                                Icon::Eye
+                            } else {
+                                Icon::EyeOff
+                            },
+                            tip,
+                            false,
+                        )
+                        .clicked()
                         {
                             self.edit(Edit::LayerVisibility {
                                 layer: index,

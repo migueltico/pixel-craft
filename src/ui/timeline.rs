@@ -27,7 +27,8 @@ impl Editor {
             ui.set_min_width(ui.available_width());
             let width = ui.available_width();
             ui.horizontal(|ui| {
-                txt(ui, "\u{e8b2}", glyph(14.), ACCENT);
+                let (symbol,_)=ui.allocate_exact_size(Vec2::splat(15.),Sense::hover());
+                Icon::Clip.paint(ui.painter(),symbol.center(),15.,ACCENT);
                 txt(ui, "Línea de tiempo", bold(15.), TEXT);
                 if let Some(a) = clip && width > 545. {
                     ui.separator();
@@ -36,8 +37,8 @@ impl Editor {
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if clip.is_some() {
-                        if icon(ui, 0xe713, "Configurar la duración, los FPS y la cantidad de cuadros", false).clicked(){self.begin(Kind::Rate);}
-                        if icon(ui, 0xe710, "Duplicar el cuadro activo e insertar la copia a continuación", false).clicked(){self.add_frame(FrameMode::Copy);}
+                        if icon(ui, Icon::Tuning, "Configurar la duración, los FPS y la cantidad de cuadros", false).clicked(){self.begin(Kind::Rate);}
+                        if icon(ui, Icon::Plus, "Duplicar el cuadro activo e insertar la copia a continuación", false).clicked(){self.add_frame(FrameMode::Copy);}
                         if width > 605. {
                             ComboBox::from_id_salt("escala temporal").width(55.).selected_text(format!("{:.0}%",self.timeline_zoom*100.)).show_ui(ui,|ui| {
                                 for scale in [0.5,1.,1.5,2.,4.] {ui.selectable_value(&mut self.timeline_zoom,scale,format!("{:.0}%",scale*100.));}
@@ -45,10 +46,10 @@ impl Editor {
                         }
                         ui.separator();
                         ui.add_enabled_ui(clip.is_some_and(|a| a.frames.len()>1), |ui| {
-                            if icon(ui,0xe893,"Cuadro siguiente (→)",false).clicked() {self.step(1);}
-                            if icon(ui, if self.session.workspace.playing {0xe769} else {0xe768},
+                            if icon(ui,Icon::Next,"Cuadro siguiente (→)",false).clicked() {self.step(1);}
+                            if icon(ui, if self.session.workspace.playing {Icon::Pause} else {Icon::Play},
                                 "Reproducir o pausar (Espacio)",true).clicked(){self.toggle_play();}
-                            if icon(ui,0xe892,"Cuadro anterior (←)",false).clicked(){self.step(-1);}
+                            if icon(ui,Icon::Previous,"Cuadro anterior (←)",false).clicked(){self.step(-1);}
                         });
                     }
                 });
@@ -57,7 +58,7 @@ impl Editor {
             let Some(clip) = clip else {
                 ui.vertical_centered(|ui| {
                     ui.add_space(14.);
-                    if button(ui,'\u{e710}',"Crear animación","Crear un clip independiente a partir de la pose base.",Tone::Selected).clicked(){self.begin(Kind::Clip);}
+                    if button(ui,Some(Icon::Plus),"Crear animación","Crear un clip independiente a partir de la pose base.",Tone::Selected).clicked(){self.begin(Kind::Clip);}
                 });
                 return;
             };
@@ -94,7 +95,7 @@ impl Editor {
                         if s.layer == layer_id {pen.rect_filled(rect,2,SELECTED);}
                         let tone = if !layer.visible {MUTED} else if s.layer==layer_id {ACCENT} else {TEXT};
                         let eye=Rect::from_min_max(rect.min,pos2(rect.left()+20.,rect.bottom()));
-                        pen.text(eye.center(),Align2::CENTER_CENTER,if layer.visible{"\u{e890}"}else{"\u{ed1a}"},glyph(11.),tone);
+                        (if layer.visible{Icon::Eye}else{Icon::EyeOff}).paint(&pen,eye.center(),13.,tone);
                         let toggle=ui.interact(eye,ui.id().with(("ojo pista",layer_id)),Sense::click()).on_hover_text(if layer.visible{"Ocultar capa en todos los cuadros"}else{"Mostrar capa en todos los cuadros"});
                         if toggle.clicked(){self.edit(Edit::LayerVisibility{layer:layer_id,visible:!layer.visible});}
                         pen.with_clip_rect(rect.shrink2(vec2(2.,0.))).text(rect.left_center()+vec2(20.,0.),Align2::LEFT_CENTER,&layer.name,body(11.),tone);

@@ -89,7 +89,7 @@ impl Tool {
                 "Tocá un color en el lienzo. La rueda ajusta la tolerancia y el inspector permite acumular muestras."
             }
             Self::Bone => {
-                "Arrastrá de pivote a punta para crear un hueso. Elegí sus píxeles por selección o por alcance. El clic derecho sobre el tramo inserta una articulación."
+                "Edición: clic para encadenar puntos, Enter para terminar o Esc para cancelar. Arrastrá un punto para ajustarlo. Pose: mové la cadena en el cuadro actual."
             }
             Self::Select => {
                 "Arrastrá un marco y luego arrastrá dentro para mover sus píxeles. Las flechas ajustan un píxel."
@@ -128,6 +128,13 @@ pub enum Tab {
     Drawing,
     Onion,
     Rig,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RigMode {
+    #[default]
+    Edit,
+    Pose,
 }
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -173,6 +180,12 @@ pub struct Workspace {
     pub selection_combine: crate::selection::Combine,
     #[serde(default)]
     pub tolerance: u8,
+    /// Structure editing or per-frame posing.
+    #[serde(default)]
+    pub rig_mode: RigMode,
+    /// Selected segment in the active layer.
+    #[serde(default)]
+    pub active_bone: Option<String>,
     /// Named group to receive raster edits on this frame and layer.
     pub edit_bone: Option<String>,
     #[serde(default)]
@@ -217,6 +230,8 @@ impl Default for Workspace {
             selection_combine: Default::default(),
             tolerance: 18,
             edit_bone: None,
+            rig_mode: RigMode::Edit,
+            active_bone: None,
             ik_mode: false,
             ik_links: default_ik_links(),
             tab: Tab::Animation,

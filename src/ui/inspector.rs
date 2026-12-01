@@ -69,7 +69,7 @@ impl Editor {
             line_title(ui, "Pose base");
             if button(
                 ui,
-                '\u{e710}',
+                Some(Icon::Plus),
                 "Crear animación",
                 "Copiá esta pose al primer cuadro de un nuevo clip.",
                 Tone::Selected,
@@ -104,7 +104,7 @@ impl Editor {
             );
         });
         ui.add_space(5.);
-        if button(ui, '\u{e713}', "Configurar animación", "Ajustá la cantidad de cuadros, el tiempo total o los FPS y elegí cómo repartir las duraciones.", Tone::Soft).clicked() {
+        if button(ui, Some(Icon::Tuning), "Configurar animación", "Ajustá la cantidad de cuadros, el tiempo total o los FPS y elegí cómo repartir las duraciones.", Tone::Soft).clicked() {
             self.begin(Kind::Rate);
         }
         ui.add_space(7.);
@@ -160,7 +160,7 @@ impl Editor {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if button(
                         ui,
-                        '\u{e710}',
+                        Some(Icon::Plus),
                         "",
                         "Crear una etiqueta con un rango de cuadros",
                         Tone::Quiet,

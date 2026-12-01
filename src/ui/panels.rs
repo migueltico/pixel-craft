@@ -1,28 +1,6 @@
 use super::forms::{Intent, Kind};
 use super::*;
 
-fn menu_title(label: &str) -> eframe::egui::text::LayoutJob {
-    let mut title = eframe::egui::text::LayoutJob::default();
-    title.append(
-        label,
-        0.,
-        TextFormat {
-            font_id: bold(14.),
-            color: TEXT,
-            ..Default::default()
-        },
-    );
-    title.append(
-        "\u{e70d}",
-        7.,
-        TextFormat {
-            font_id: glyph(10.),
-            color: MUTED,
-            ..Default::default()
-        },
-    );
-    title
-}
 fn menu(ui: &mut Ui, label: &str) -> bool {
     let r = ui.button(label).clicked();
     if r {
@@ -30,10 +8,10 @@ fn menu(ui: &mut Ui, label: &str) -> bool {
     }
     r
 }
-pub(super) fn icon(ui: &mut Ui, code: u32, tip: &str, selected: bool) -> Response {
+pub(super) fn icon(ui: &mut Ui, icon: Icon, tip: &str, selected: bool) -> Response {
     button(
         ui,
-        char::from_u32(code).unwrap_or(' '),
+        Some(icon),
         "",
         tip,
         if selected {
@@ -57,14 +35,15 @@ impl Editor {
                     ui.separator();
                     ui.add_space(5.);
                     let name = self.session.project().name.clone();
-                    let project_label = menu_title(&short(&name, 25));
-                    ui.menu_button(project_label, |ui| {
+
+                    ui.menu_button("Archivo", |ui| {
                         if menu(ui, "Nuevo proyecto…") {
                             self.begin(Kind::New);
                         }
                         if menu(ui, "Abrir proyecto…") {
                             self.request_replace(Intent::Open);
                         }
+                        if menu(ui,"Guardar"){self.save(false);}
                         if menu(ui, "Guardar como…") {
                             self.save(true);
                         }
@@ -80,10 +59,13 @@ impl Editor {
                             self.begin(Kind::Keys);
                         }
                     });
+                    if ui.available_width()>555.{
+                        txt(ui,&format!("Proyecto · {}",short(&name,26)),body(13.),MUTED).on_hover_text(&name);
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if button(
                             ui,
-                            '\u{e898}',
+                            Some(Icon::Export),
                             "Exportar",
                             "Exportar sprites",
                             Tone::Primary,
@@ -92,7 +74,7 @@ impl Editor {
                         {
                             self.begin(Kind::Export);
                         }
-                        if button(ui, '\u{e74e}', "Guardar", "Guardar proyecto", Tone::Soft)
+                        if button(ui, Some(Icon::Save), "Guardar", "Guardar proyecto", Tone::Soft)
                             .clicked()
                         {
                             self.save(false);
@@ -100,22 +82,22 @@ impl Editor {
                         ui.add_space(3.);
                         ui.separator();
                         ui.add_enabled_ui(self.session.can_redo(), |ui| {
-                            if icon(ui, 0xe7a6, "Rehacer (Ctrl+Y)", false).clicked() {
+                            if icon(ui, Icon::Redo, "Rehacer (Ctrl+Y)", false).clicked() {
                                 self.travel(true);
                             }
                         });
                         ui.add_enabled_ui(self.session.can_undo(), |ui| {
-                            if icon(ui, 0xe7a7, "Deshacer (Ctrl+Z)", false).clicked() {
+                            if icon(ui, Icon::Undo, "Deshacer (Ctrl+Z)", false).clicked() {
                                 self.travel(false);
                             }
                         });
                         ui.separator();
-                        if button(ui, '\u{e71b}', "IA", "Conectar una IA por MCP", Tone::Quiet)
+                        if button(ui, Some(Icon::Link), "IA", "Conectar una IA por MCP", Tone::Quiet)
                             .clicked()
                         {
                             self.begin(Kind::Connect);
                         }
-                        if icon(ui, 0xe765, "Atajos del editor (F1). Configurá los botones del ratón y consultá la función de cada herramienta.", false).clicked() {
+                        if icon(ui, Icon::Keys, "Atajos del editor (F1). Configurá los botones del ratón y consultá la función de cada herramienta.", false).clicked() {
                             self.begin(Kind::Keys);
                         }
                     });
@@ -196,14 +178,14 @@ impl Editor {
                 let ui = &mut palette;
                 ui.separator();
                 ui.horizontal(|ui| {
-                    ui.menu_button(menu_title("Paletas"),|ui|{
+                    ui.menu_button("Paletas",|ui|{
                         for &(name,_) in crate::palettes::PRESETS{if menu(ui,name){self.edit(Edit::UsePalette{name:name.into()});}}
                         if !p.palettes.is_empty(){ui.separator();}
                         for palette in &p.palettes{if menu(ui,&palette.name){self.edit(Edit::UsePalette{name:palette.name.clone()});}}
                         ui.separator();if menu(ui,"Guardar paleta propia…"){self.begin(Kind::Palette);}
                     }).response.on_hover_text("Elige muestras del proyecto o guarda una paleta propia.");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icon(ui, 0xe710, "Añadir color", false).clicked() {
+                        if icon(ui, Icon::Plus, "Añadir color", false).clicked() {
                             self.begin(Kind::Color);
                         }
                     });
@@ -242,7 +224,7 @@ impl Editor {
                     });
                 if button(
                     ui,
-                    '\u{e790}',
+                    Some(Icon::Fill),
                     &self.session.workspace.color,
                     "Elegir color de dibujo",
                     Tone::Quiet,

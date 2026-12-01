@@ -42,6 +42,16 @@ La unidad de trabajo es una animación utilizable en un juego. Para cada resulta
 
 Un grupo se vincula a una capa del personaje. Al dibujar sobre un grupo activo, los píxeles añadidos entran en la corrección de ese cuadro. Los fondos y las otras articulaciones conservan sus propios datos. Las poses copiadas mantienen sus grupos y los cuadros nuevos vacíos empiezan sin ellos. Una copia de capa recibe huesos independientes. El formato 3 conserva los píxeles rasterizados para el dibujo y la exportación, junto con el fondo y los grupos que permiten volver a posar la articulación.
 
+### Edición del esqueleto en 0.4
+
+| Resultado | Interacción y estado | Criterio de aceptación |
+| --- | --- | --- |
+| Dibujar una pierna de corrido | Una secuencia de puntos en la capa activa produce un hueso por tramo. Enter confirma toda la cadena. Retroceso quita el último punto y Esc descarta el borrador. Continuar une una rama a la punta seleccionada. | Cuatro puntos producen tres huesos conectados y un paso de deshacer. Cancelar conserva las claves y el dibujo previo. |
+| Ajustar una articulación en reposo | El origen y la punta se arrastran en Editar esqueleto. El origen de un hijo y la punta de su padre representan la misma articulación. | Mover la rodilla ajusta ambos tramos, conserva los otros extremos y mantiene los píxeles de los cuadros ya dibujados. |
+| Identificar y cambiar los píxeles de un hueso | La máscara exacta usa los píxeles pintados de la capa activa, incluidos los grupos discontinuos. El alcance usa la distancia al tramo. El inspector muestra el número de píxeles vinculados y permite resaltarlos. | Reasignar el grupo conserva el aspecto del cuadro. Al posar, un píxel liberado queda en su posición. Deshacer recupera el vínculo anterior. |
+| Posar un cuadro | La barra alterna Editar esqueleto y Posar. El hueso activo y el destino del retoque a lápiz son propiedades independientes. FK e IK comparten la previsualización y la acción de aplicar. | Aplicar en una copia añade un solo cuadro y conserva el original. |
+| Reconocer herramientas y comandos | Cada herramienta usa un pictograma SVG integrado en el ejecutable y un tooltip. Archivo tiene nombre fijo. El título del proyecto y la navegación por sus personajes tienen su propio lugar. | Abrir o renombrar un proyecto conserva el rótulo Archivo. |
+
 ### Esqueleto y cinemática inversa
 
 Cada hueso puede tener un padre y varios hijos dentro del personaje. Un vínculo sitúa el pivote del hijo en la punta del padre. La jerarquía admite ramas y capas distintas y valida que las uniones sean acíclicas. Eliminar la capa de un padre desvincula a los hijos que sobreviven. Al girar un tramo con FK, la rotación se propaga a sus descendientes. Los cuadros y las correcciones siguen editándose por separado.
@@ -101,6 +111,8 @@ La aplicación de escritorio se escribe en Rust. El mismo ejecutable dibuja la i
 En el ejecutable 0.2 se comprobó el arranque maximizado en Windows, la combinación de borrador y cuentagotas, la reasignación del botón derecho, el ajuste de seis cuadros a 1 000 ms y la reproducción de una etiqueta de dos cuadros. El formato de proyecto 2 abre los documentos de la versión 1 con efectos neutros, sin etiquetas y con las muestras originales.
 
 En la versión 0.3 se alternó cuatro veces el ojo sobre la caminata de Lumbre y se compararon los cuatro cuadros RGBA y las miniaturas restauradas. En la ventana nativa, el lazo mágico sumó dos partes de un anillo, la resta recuperó la máscara inicial y el degradado conservó el hueco. El clic derecho subdividió la pierna sin alterar el dibujo de los tres cuadros. También se probó la navegación de la biblioteca entre la animación Reposo de Lumbre y la pose base de Musgo, y la barra contextual con el editor maximizado y en una ventana de 1212 × 763 píxeles de contenido.
+
+En 0.4, las pruebas de entrada recorren los controles visibles del editor con eventos de puntero y teclado. Trazan una cadena, corrigen una unión compartida, crean una rama, descartan un trazo, vinculan un píxel mediante el lazo y aplican una pose en un cuadro nuevo. La comparación RGBA cubre la selección, los píxeles liberados y los dibujos de cuadros anteriores. Otra prueba abre Archivo, renombra el proyecto y vuelve a encontrar los mismos comandos.
 
 Las pruebas funcionales cubren el editor y sus archivos. La facilidad de aprendizaje queda pendiente de una prueba de uso con artistas.
 

@@ -1,3 +1,4 @@
+use super::Icon;
 use eframe::egui::*;
 use std::{path::PathBuf, sync::Arc};
 
@@ -24,9 +25,6 @@ pub fn body(size: f32) -> FontId {
 pub fn mono(size: f32) -> FontId {
     FontId::monospace(size)
 }
-pub fn glyph(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("icons".into()))
-}
 pub fn configure(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
     let fontdir = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:/Windows".into()))
@@ -39,7 +37,6 @@ pub fn configure(ctx: &Context) {
             "semibold",
             FontFamily::Name("heading".into()),
         ),
-        ("segmdl2.ttf", "symbols", FontFamily::Name("icons".into())),
     ] {
         let mut fallbacks = fonts.families[&regular].clone();
         if let Ok(bytes) = std::fs::read(fontdir.join(file)) {
@@ -92,12 +89,12 @@ pub enum Tone {
     Selected,
     Primary,
 }
-pub fn button(ui: &mut Ui, code: char, label: &str, tip: &str, tone: Tone) -> Response {
+pub fn button(ui: &mut Ui, icon: Option<Icon>, label: &str, tip: &str, tone: Tone) -> Response {
     let galley = ui.painter().layout_no_wrap(label.into(), bold(13.), TEXT);
     let w = if label.is_empty() {
         29.
     } else {
-        galley.size().x + 20. + if code != ' ' { 23. } else { 0. }
+        galley.size().x + 20. + if icon.is_some() { 23. } else { 0. }
     };
     let (rect, r) = ui.allocate_exact_size(vec2(w, 30.), Sense::click());
     let selected = tone == Tone::Selected;
@@ -134,16 +131,16 @@ pub fn button(ui: &mut Ui, code: char, label: &str, tip: &str, tone: Tone) -> Re
             StrokeKind::Inside,
         );
     }
-    if code != ' ' {
-        ui.painter().text(
-            if label.is_empty() {
-                rect.center()
-            } else {
-                pos2(rect.left() + 17., rect.center().y)
-            },
-            Align2::CENTER_CENTER,
-            code,
-            glyph(14.5),
+    if let Some(icon) = icon {
+        let center = if label.is_empty() {
+            rect.center()
+        } else {
+            pos2(rect.left() + 17., rect.center().y)
+        };
+        icon.paint(
+            ui.painter(),
+            center,
+            if label.is_empty() { 16. } else { 15. },
             fg,
         );
     }

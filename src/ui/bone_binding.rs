@@ -1,5 +1,4 @@
 use super::*;
-use crate::rig;
 
 pub(super) struct SplitDialog {
     source: String,
@@ -64,11 +63,19 @@ impl Editor {
         let closest = c
             .bones
             .iter()
-            .filter(|b| c.layers[b.layer].visible)
+            .filter(|b| {
+                c.layers[b.layer].visible
+                    && (self.session.workspace.rig_mode == RigMode::Pose || b.layer == s.layer)
+            })
             .filter_map(|b| {
-                let p = rig::key(f, b.layer, &b.name)?.placement;
-                let a = screen(p.pivot.map(|v| v as f32));
-                let axis = screen(b.end(p)) - a;
+                let (head, tip) = if self.session.workspace.rig_mode == RigMode::Edit {
+                    (crate::skeleton::rest_head(c, b), b.tip.map(|v| v as f32))
+                } else {
+                    let p = crate::skeleton::world(c, f, b);
+                    (p.pivot, b.end(p))
+                };
+                let a = screen(head.map(|v| v as f32));
+                let axis = screen(tip) - a;
                 if axis.length_sq() < 0.01 {
                     return None;
                 }
@@ -147,8 +154,9 @@ impl Editor {
             ) {
                 Ok(()) => {
                     self.after_edit();
-                    self.session.workspace.edit_bone = Some(name.clone());
-                    self.bones.choose(name);
+                    self.session.workspace.rig_mode = RigMode::Edit;
+                    self.session.workspace.active_bone = Some(name);
+                    self.bones.cancel_drag();
                     return;
                 }
                 Err(e) => d.error = Some(e),
@@ -166,29 +174,6 @@ impl Editor {
         if self.bones.capture_area {
             ui.add(Slider::new(&mut self.bones.reach, 1..=32).text("Alcance px"))
                 .on_hover_text("Distancia máxima de captura desde el eje del hueso.");
-        }
-    }
-    pub(super) fn binding_details(&mut self, ui: &mut Ui, c: &Character, s: Selection, name: &str) {
-        ui.collapsing("Píxeles vinculados", |ui| {
-            self.capture_controls(ui);
-            let area = self.session.workspace.region.clone();
-            let has_pixels = self.bones.capture_area || area.as_ref().is_some_and(|m| m.count() > 0);
-            if ui.add_enabled(has_pixels && !self.bones.pending_pose(), Button::new("Incorporar píxeles"))
-                .on_hover_text("Añadir al grupo de este cuadro los píxeles libres que entren en el área elegida.")
-                .clicked()
-            {
-                self.edit(Edit::CaptureBone {
-                    name: name.into(),
-                    area,
-                    reach: self.bones.capture_area.then_some(self.bones.reach),
-                });
-            }
-        });
-        let button = ui.button("Insertar articulación…").on_hover_text(
-            "Dividir este hueso en dos. El clic derecho sobre un tramo elige el punto de corte.",
-        );
-        if button.clicked() {
-            self.open_split(c, s, name, 0.5, button.rect.left_bottom());
         }
     }
 }

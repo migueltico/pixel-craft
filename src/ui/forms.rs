@@ -718,11 +718,11 @@ impl Editor {
                     Kind::Rate => "Aplicar",
                     _ => "Aceptar",
                 };
-                submit = button(ui, ' ', label, label, Tone::Primary).clicked();
+                submit = button(ui, None, label, label, Tone::Primary).clicked();
                 if f.kind == Kind::Replace {
-                    discard = button(ui, ' ', "Descartar", "Descartar cambios y continuar", Tone::Quiet).clicked();
+                    discard = button(ui, None, "Descartar", "Descartar cambios y continuar", Tone::Quiet).clicked();
                 }
-                close = button(ui, ' ', "Cancelar", "Cerrar", Tone::Quiet).clicked();
+                close = button(ui, None, "Cancelar", "Cerrar", Tone::Quiet).clicked();
             });
         });
         f.focus = false;

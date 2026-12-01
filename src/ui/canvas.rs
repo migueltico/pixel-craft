@@ -365,7 +365,7 @@ impl Editor {
                 self.transform(false, m.offset[0], m.offset[1]);
             }
         }
-        self.bones.release();
+        self.finish_bone_pointer();
         self.board.temporary = None;
         self.board.panning = None;
     }
@@ -629,123 +629,20 @@ impl Editor {
                         tool.description(),
                         self.session.workspace.bindings.hint(tool)
                     );
-                    let code = match tool {
-                        Tool::Gradient | Tool::Move => ' ',
-                        Tool::Pencil => '\u{e70f}',
-                        Tool::Eraser => '\u{e75c}',
-                        Tool::Fill => '\u{e790}',
-                        Tool::Picker => '\u{ef3c}',
-                        Tool::Lasso | Tool::Magic | Tool::ColorSelect => ' ',
-                        Tool::Bone => ' ',
-                        Tool::Select => '\u{f407}',
-                        Tool::Hand => '\u{f271}',
-                        _ => ' ',
-                    };
                     let active = tool == self.session.workspace.tool;
                     let response = button(
                         ui,
-                        code,
+                        None,
                         "",
                         &tip,
                         if active { Tone::Primary } else { Tone::Quiet },
                     );
-                    if tool == Tool::Gradient {
-                        let box_ = Rect::from_center_size(response.rect.center(), vec2(15., 12.));
-                        for i in 0..5 {
-                            let shade = if active { 40 + 20 * i } else { 62 + 38 * i };
-                            let stripe = Rect::from_min_size(
-                                box_.min + vec2(f32::from(i) * 3., 0.),
-                                vec2(3., 12.),
-                            );
-                            ui.painter()
-                                .rect_filled(stripe, 0, Color32::from_gray(shade));
-                        }
-                    }
-                    if matches!(tool, Tool::Lasso | Tool::Magic | Tool::ColorSelect) {
-                        let center = response.rect.center();
-                        let point = |x, y| center + vec2(x, y);
-                        let stroke = egui_stroke(1.5, if active { DARK } else { TEXT });
-                        let painter = ui.painter();
-                        match tool {
-                            Tool::Lasso => {
-                                let loop_points = [
-                                    (-6., -3.),
-                                    (-2., -6.),
-                                    (4., -5.),
-                                    (7., -1.),
-                                    (5., 3.),
-                                    (0., 4.),
-                                    (-6., 1.),
-                                    (-6., -3.),
-                                ];
-                                painter.add(eframe::egui::Shape::line(
-                                    loop_points.into_iter().map(|(x, y)| point(x, y)).collect(),
-                                    stroke,
-                                ));
-                                painter.add(eframe::egui::Shape::line(
-                                    vec![
-                                        point(-3., 3.),
-                                        point(-5., 7.),
-                                        point(-2., 8.),
-                                        point(0., 6.),
-                                    ],
-                                    stroke,
-                                ));
-                            }
-                            Tool::Magic => {
-                                painter.line_segment([point(-6., 7.), point(4., -3.)], stroke);
-                                for (x, y) in [(4., -5.), (-3., -5.), (6., 1.)] {
-                                    painter.line_segment(
-                                        [point(x - 1.8, y), point(x + 1.8, y)],
-                                        stroke,
-                                    );
-                                    painter.line_segment(
-                                        [point(x, y - 1.8), point(x, y + 1.8)],
-                                        stroke,
-                                    );
-                                }
-                            }
-                            _ => {
-                                for (x, y) in [(-4., 2.), (4., 2.), (0., -4.)] {
-                                    painter.circle_stroke(point(x, y), 3.5, stroke);
-                                }
-                            }
-                        }
-                    }
-                    if tool == Tool::Bone {
-                        let center = response.rect.center();
-                        let a = center + vec2(-5., 5.);
-                        let b = center + vec2(5., -5.);
-                        let col = if active { DARK } else { TEXT };
-                        ui.painter().line_segment([a, b], Stroke::new(2.0_f32, col));
-                        ui.painter()
-                            .circle_stroke(a, 2.5, Stroke::new(1.4_f32, col));
-                        ui.painter().circle_stroke(b, 2., Stroke::new(1.4_f32, col));
-                    }
-                    if tool == Tool::Move {
-                        let center = response.rect.center();
-                        let stroke = egui_stroke(1.2, if active { DARK } else { MUTED });
-                        for dir in [Vec2::RIGHT, Vec2::LEFT, Vec2::UP, Vec2::DOWN] {
-                            ui.painter().arrow(center, dir * 8., stroke);
-                        }
-                    }
-                    if matches!(tool, Tool::Line | Tool::Rectangle | Tool::Ellipse) {
-                        let box_ = Rect::from_center_size(response.rect.center(), vec2(13., 12.));
-                        let stroke = egui_stroke(1.5, if active { DARK } else { MUTED });
-                        match tool {
-                            Tool::Line => {
-                                ui.painter()
-                                    .line_segment([box_.left_bottom(), box_.right_top()], stroke);
-                            }
-                            Tool::Rectangle => {
-                                ui.painter()
-                                    .rect_stroke(box_, 0, stroke, StrokeKind::Inside);
-                            }
-                            _ => {
-                                ui.painter().circle_stroke(box_.center(), 6.3, stroke);
-                            }
-                        }
-                    }
+                    Icon::from(tool).paint(
+                        ui.painter(),
+                        response.rect.center(),
+                        18.,
+                        if active { DARK } else { TEXT },
+                    );
                     if response.clicked() {
                         self.set_tool(tool);
                     }

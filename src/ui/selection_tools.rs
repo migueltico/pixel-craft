@@ -256,11 +256,12 @@ impl Editor {
                 ui.close_menu();
             }
             if ui
-                .add_enabled(mask.count() > 0, Button::new("Vincular hueso"))
-                .on_hover_text("Crear un hueso que mueva estos píxeles.")
+                .add_enabled(mask.count() > 0, Button::new("Usar con huesos"))
+                .on_hover_text("Ir al esqueleto con esta selección para crear una cadena o vincular un hueso existente.")
                 .clicked()
             {
-                self.bones.new_group();
+                self.session.workspace.rig_mode = RigMode::Edit;
+                self.bones.capture_area = false;
                 self.set_tool(Tool::Bone);
                 ui.close_menu();
             }

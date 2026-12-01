@@ -2,6 +2,10 @@ mod bone_binding;
 mod bones;
 mod canvas;
 mod forms;
+mod icons;
+#[cfg(test)]
+mod rig_input_tests;
+use icons::Icon;
 mod inspector;
 mod layers;
 mod library;
@@ -119,6 +123,18 @@ impl Editor {
                     None
                 }
             });
+        let mut app = Self::with_session(ctx, session, bridge, note);
+        if let Some(path) = file {
+            app.request_replace(forms::Intent::File(path));
+        }
+        app
+    }
+    fn with_session(
+        ctx: &Context,
+        session: Session,
+        bridge: Option<mcp::Bridge>,
+        note: Option<String>,
+    ) -> Self {
         let img = image::load_from_memory(include_bytes!("../../icons/icon.png"))
             .expect("Icono de Pixel Craft")
             .into_rgba8();
@@ -127,7 +143,7 @@ impl Editor {
             ColorImage::from_rgba_unmultiplied([128, 128], &img),
             TextureOptions::NEAREST,
         );
-        let mut app = Self {
+        Self {
             session,
             bridge,
             form: None,
@@ -144,11 +160,7 @@ impl Editor {
             timeline_zoom: 1.0,
             dragged_frame: None,
             captures: vec![],
-        };
-        if let Some(path) = file {
-            app.request_replace(forms::Intent::File(path));
         }
-        app
     }
     fn note(&mut self, s: impl Into<String>) {
         self.notice = Some((s.into(), Instant::now()));
@@ -376,6 +388,10 @@ impl Editor {
                 }
                 continue;
             }
+            if self.rig_key(key) {
+                ctx.input_mut(|i| i.consume_key(mods, key));
+                continue;
+            }
             let tool = match key {
                 Key::D => Some(Tool::Gradient),
                 Key::V => Some(Tool::Move),
@@ -449,17 +465,22 @@ impl Editor {
         if self.session.workspace.tool != t {
             self.board.reset_gesture();
             self.bones.cancel_drag();
+            self.leaving_bone_tool(t);
             if t == Tool::ColorSelect {
                 self.start_color_selection();
             }
             if t == Tool::Bone {
                 self.session.workspace.edit_bone = None;
+                if self.session.workspace.region.is_some() {
+                    self.session.workspace.rig_mode = RigMode::Edit;
+                    self.bones.capture_area = false;
+                }
             }
         }
         self.session.workspace.tool = t;
         if t == Tool::Bone {
             self.session.workspace.tab = Tab::Rig;
-        } else if self.session.workspace.tab == Tab::Rig {
+        } else if self.session.workspace.tab == Tab::Rig && !self.choosing_bone_pixels() {
             self.session.workspace.tab = Tab::Drawing;
         }
         if matches!(

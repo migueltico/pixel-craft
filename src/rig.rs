@@ -1,10 +1,14 @@
 use crate::project::{Cel, Character, Frame, Result, Selection, name, unique};
 use crate::selection::Area;
 mod split;
+mod structure;
+mod weights;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 pub use split::split_bone;
 use std::collections::BTreeMap;
+pub use structure::{Joint, move_joint, rename_bone};
+pub use weights::{Chain, assign, create_chain, owned};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Placement {
@@ -497,6 +501,13 @@ pub fn link(c: &mut Character, s: Selection, label: &str, link: Link) -> Result<
             ..s
         }));
     }
+    if old.parent != link.parent
+        && let Some(parent) = &link.parent
+    {
+        let end = crate::skeleton::bone(c, parent)?.tip;
+        structure::set_reference_joint(c, label.to_owned(), Joint::Head, end)?;
+    }
+    let old = find(c, s.layer, label)?.clone();
     let i = c.bones.iter().position(|b| b.name == label).unwrap();
     if old.parent != link.parent {
         c.bones[i].claimed = None;

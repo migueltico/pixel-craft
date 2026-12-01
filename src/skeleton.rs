@@ -52,6 +52,10 @@ pub fn parent<'a>(c: &'a Character, b: &Bone) -> Option<&'a Bone> {
         .as_deref()
         .and_then(|n| c.bones.iter().find(|p| p.name == n))
 }
+/// The joint shared in the editable skeleton, including older rigs linked after binding.
+pub fn rest_head(c: &Character, b: &Bone) -> [i32; 2] {
+    parent(c, b).map_or(b.rest.reference.pivot, |p| p.tip)
+}
 pub fn chain<'a>(c: &'a Character, label: &str) -> Result<Vec<&'a Bone>> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();

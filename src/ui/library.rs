@@ -43,7 +43,7 @@ impl Editor {
             ui.push_id(id, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.;
-                    let marker = if open { 0xe70d } else { 0xe76c };
+                    let marker = if open { Icon::Down } else { Icon::Right };
                     if icon(
                         ui,
                         marker,
@@ -130,17 +130,12 @@ impl Editor {
                                 let (r, response) = row(ui, 27., selected, label);
                                 let tone = if selected { ACCENT } else { MUTED };
                                 let p = ui.painter_at(r);
-                                p.text(
-                                    pos2(r.left() + 12., r.center().y),
-                                    Align2::CENTER_CENTER,
-                                    if clip.is_some() {
-                                        '\u{e8b2}'
-                                    } else {
-                                        '\u{e8b9}'
-                                    },
-                                    glyph(12.),
-                                    tone,
-                                );
+                                let icon = if clip.is_some() {
+                                    Icon::Clip
+                                } else {
+                                    Icon::Base
+                                };
+                                icon.paint(&p, pos2(r.left() + 12., r.center().y), 13., tone);
                                 let fg = if selected { TEXT } else { MUTED };
                                 let text_width =
                                     p.layout_no_wrap(label.to_owned(), body(13.), fg).size().x;

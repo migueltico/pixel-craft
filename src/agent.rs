@@ -203,7 +203,13 @@ fn detail(s: &Session) -> Value {
         let bones=c.bones.iter().map(|b|json!({"name":b.name,"layer":b.layer,"pivot":b.rest.reference.pivot,"tip":b.tip,"parent":b.parent,"radius":b.radius,"reach":b.reach,"shapes":b.shapes.keys().collect::<Vec<_>>() })).collect::<Vec<_>>();
         json!({"index":i,"name":c.name,"width":c.width,"height":c.height,"layers":c.layers,"clips":clips,"bones":bones,"base_poses":pose_info(&c.base)})
     }).collect();
-    json!({"name":p.name,"version":p.version,"palette":p.palette,"palettes":p.palettes,"palette_presets":crate::palettes::PRESETS.iter().map(|v|v.0).collect::<Vec<_>>(),"characters":characters,"file":s.file,"dirty":s.dirty(),"selection":s.selection(),"revision":s.revision(),"can_undo":s.can_undo(),"can_redo":s.can_redo(),"workspace":s.workspace})
+    let target = s.selection();
+    let active_binding = s.workspace.active_bone.as_ref().and_then(|name| {
+        crate::rig::owned(&p.characters[target.character], target, name)
+            .ok()
+            .map(|area| json!({"name":name,"pixel_count":area.count(),"area":area}))
+    });
+    json!({"active_binding":active_binding,"name":p.name,"version":p.version,"palette":p.palette,"palettes":p.palettes,"palette_presets":crate::palettes::PRESETS.iter().map(|v|v.0).collect::<Vec<_>>(),"characters":characters,"file":s.file,"dirty":s.dirty(),"selection":s.selection(),"revision":s.revision(),"can_undo":s.can_undo(),"can_redo":s.can_redo(),"workspace":s.workspace})
 }
 fn text_result(v: Value) -> Value {
     json!({"content":[{"type":"text","text":v.to_string()}],"isError":false})

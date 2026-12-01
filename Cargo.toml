@@ -1,6 +1,6 @@
 [package]
 name = "pixel-craft"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 description = "Editor de animaciones pixel art para videojuegos"
 
@@ -11,6 +11,7 @@ eframe = { version = "=0.31.1", default-features = false, features = ["default_f
 getrandom = "0.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.17"
+resvg = { version = "0.45.1", default-features = false }
 schemars = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -186,6 +186,11 @@ impl Session {
     }
     pub fn select(&mut self, s: Selection) -> Result<()> {
         self.project().check_selection(s)?;
+        if self.current.selection.character != s.character
+            || self.current.selection.layer != s.layer
+        {
+            self.workspace.active_bone = None;
+        }
         if self.current.selection != s {
             self.workspace.region = None;
             self.workspace.edit_bone = None;
@@ -207,7 +212,7 @@ impl Session {
     pub fn patch_workspace(&mut self, changes: serde_json::Value) -> Result<()> {
         let c = &self.project().characters[self.selection().character];
         let mut next = self.workspace.clone();
-        next.patch(changes, c.width, c.height)?;
+        next.patch(changes.clone(), c.width, c.height)?;
         if let Some(name) = &next.active_tag
             && !self
                 .selection()
@@ -215,6 +220,15 @@ impl Session {
                 .is_some_and(|i| c.clips[i].tags.iter().any(|t| &t.name == name))
         {
             return Err("La etiqueta no existe en la animación activa.".into());
+        }
+        if changes.get("edit_bone").is_some()
+            && changes.get("active_bone").is_none()
+            && next.tool == crate::workspace::Tool::Bone
+        {
+            next.active_bone = next.edit_bone.clone();
+        }
+        if let Some(n) = &next.active_bone {
+            crate::rig::find(c, self.selection().layer, n)?;
         }
         if let Some(group) = &next.edit_bone {
             let s = self.selection();
@@ -269,6 +283,8 @@ impl Session {
         self.workspace.active_tag = None;
         self.workspace.region = None;
         self.workspace.edit_bone = None;
+        self.workspace.active_bone = None;
+        self.workspace.rig_mode = crate::workspace::RigMode::Edit;
         self.workspace.pan = [0., 0.];
         self.past.clear();
         self.future.clear();
@@ -291,6 +307,14 @@ impl Session {
             })
         {
             self.workspace.active_tag = None;
+        }
+        if before.character != after.character
+            || before.layer != after.layer
+            || self.workspace.active_bone.as_ref().is_some_and(|n| {
+                crate::rig::find(&project.characters[after.character], after.layer, n).is_err()
+            })
+        {
+            self.workspace.active_bone = None;
         }
         if self.current.selection != after || before != after {
             self.workspace.region = None;
@@ -372,6 +396,7 @@ impl Session {
         self.workspace.active_tag = None;
         self.workspace.region = None;
         self.workspace.edit_bone = None;
+        self.workspace.active_bone = None;
         self.checkpoint();
         Ok(())
     }
@@ -413,7 +438,8 @@ impl Session {
         self.replace(p, s, None, false)?;
         self.workspace.tool = crate::workspace::Tool::Bone;
         self.workspace.tab = crate::workspace::Tab::Rig;
-        self.workspace.edit_bone = Some("Pie".into());
+        self.workspace.active_bone = Some("Pie".into());
+        self.workspace.rig_mode = crate::workspace::RigMode::Pose;
         self.workspace.ik_mode = true;
         self.workspace.ik_links = 3;
         self.workspace.onion = false;

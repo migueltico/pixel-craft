@@ -14,14 +14,14 @@
 
 <img align="right" src="docs/caminata.png" width="144" height="144" alt="Lumbre camina en un bucle de cuatro cuadros">
 
-1. Extraé el ZIP y abrí **Pixel Craft.exe**. El proyecto de ejemplo **Bosque de Ámbar** trae tres personajes editables. Podés volver a él desde el menú con el nombre del proyecto eligiendo **Abrir ejemplo**.
+1. Extraé el ZIP y abrí **Pixel Craft.exe**. El proyecto de ejemplo **Bosque de Ámbar** trae tres personajes editables. Podés volver a él desde **Archivo → Abrir ejemplo**.
 2. En la biblioteca, elegí **Lumbre → Caminata** y tocá **Espacio**. La animación que ves aquí usa los mismos cuatro cuadros del editor. Cada uno dura 125 ms y el paso completo dura medio segundo.
 3. Pausá con **Espacio**, elegí el segundo cuadro y pulsá **O**. La piel de cebolla te deja ver dónde estaba la pata en la pose anterior mientras dibujás la siguiente.
 4. Para probar otra marcha, elegí la **pose base** de Lumbre y usá **Crear animación**. La nueva secuencia tiene sus propios cuadros. Podés volver a la caminata original desde la biblioteca.
 
 ## El espacio de trabajo
 
-La **Biblioteca** muestra cada personaje como una rama. Desplegala para abrir su **Pose base** y sus animaciones. El menú **Añadir** crea personajes y animaciones e importa sprites. Los archivos se guardan desde la barra principal.
+La **Biblioteca** muestra cada personaje como una rama. Desplegala para abrir su **Pose base** y sus animaciones. El menú **Añadir** crea personajes y animaciones e importa sprites. **Archivo** reúne Nuevo, Abrir, Guardar y Renombrar. A su derecha aparece el nombre del proyecto abierto.
 
 La barra sobre el lienzo cambia con la herramienta. Con el **selector mágico (W)** elegí **Lazo mágico** y **Sumar** o **Restar** antes de rodear los píxeles. En ventanas estrechas, la forma se elige en el desplegable de la misma barra. **Opciones** reúne las acciones sobre la selección.
 
@@ -56,26 +56,30 @@ Para sombrear un ojo, rodealo con **Q**, elegí **Opciones → Solo pintados** s
 
 ## Esqueletos e IK
 
-Para probar la cinemática inversa, abrí el menú con el nombre del proyecto y elegí **Abrir ejemplo de IK**. Lumbre ya tiene muslo, pierna y pie conectados. En **Objetivo (IK)**, arrastrá el extremo del pie y elegí **Aplicar aquí** o **+ Cuadro con pose**.
+Abrí **Archivo → Abrir ejemplo de IK** para probar la pata articulada de Lumbre. Con **Huesos (K)**, la barra sobre el lienzo alterna entre **Editar esqueleto** y **Posar**.
 
-![Lumbre con una cadena de tres huesos, el radio de influencia del tobillo y el inspector de IK](docs/esqueleto-ik.png)
+### Trazar y ajustar una cadena
 
-### Armar tu propia articulación
+1. En **Editar esqueleto**, hacé clic donde nace el hueso y luego en la rodilla, el tobillo y la punta del pie. También podés arrastrar desde el origen hasta la primera articulación y continuar con clics.
+2. **Enter** confirma todos los tramos en una sola operación. **Retroceso** quita el último punto y **Esc** descarta el trazo. Podés darles un nombre antes de terminar.
+3. Arrastrá un punto para corregirlo. Los tramos que comparten esa articulación continúan unidos y los extremos restantes conservan su lugar. Los dibujos de las poses guardadas se conservan.
+4. Elegí un tramo y pulsá **Continuar** para crear una rama desde su punta. Para insertar una articulación entre dos puntos existentes, hacé clic derecho sobre el tramo. **Propiedades del hueso** permite renombrarlo, cambiar su padre o ajustar la influencia de la unión.
 
-1. Rodeá la parte que querés mover, por ejemplo la pata desde la rodilla hasta el pie. Elegí **Vincular hueso**, escribí un nombre y arrastrá en el lienzo desde la rodilla hasta la punta del pie. Pulsá **Crear hueso**.
-2. Con **Huesos (K)**, arrastrá la punta para girar o el pivote para trasladar. Podés ajustar **X**, **Y** y **Giro** en el inspector. **Aplicar aquí** guarda la pose en el cuadro actual. **+ Cuadro con pose** conserva ese cuadro y aplica el cambio en una copia.
-3. Usá **Retocar con lápiz** para añadir, recolorear o borrar píxeles del hueso. Al volver a girarlo, esos retoques viajan con él. **Terminar** devuelve la edición a la capa completa.
-4. En **K**, abrí **Guardar una postura**, escribí el nombre y pulsá **Guardar postura**. En otra animación del mismo personaje, elegí el mismo hueso y la postura guardada, ubicá el pivote y aplicá.
+![Edición del esqueleto de Lumbre con el tramo y sus píxeles vinculados en el inspector](docs/esqueleto-edicion.png)
 
-Para vincular una pieza por proximidad, elegí **Nuevo hueso → Área del hueso** en la barra superior. En **Huesos**, ajustá **Alcance px**, nombrá el grupo y arrastrá del pivote a la punta. El contorno naranja marca el área de captura. **Selección exacta** vincula únicamente los píxeles de la máscara que dibujaste. **Píxeles vinculados → Incorporar píxeles** permite ampliar un grupo en el cuadro activo.
+### Decidir qué píxeles mover
 
-Con **K**, hacé **clic derecho sobre el tramo** donde querés una articulación. Ajustá la posición si hace falta, nombrá el segundo hueso y pulsá **Insertar**. Los dos tramos comparten el pivote nuevo. La operación conserva los dibujos y tiempos de todos los cuadros y se puede deshacer.
+- **Selección exacta**. Seleccioná el hueso y pulsá **Elegir con lazo**. Rodeá los píxeles de la capa y pulsá **Vincular selección**. También podés dibujar la máscara con cualquier selector antes de pulsar **K**. El vínculo reemplaza el grupo del hueso en el cuadro activo. **Mostrar vínculo** resalta sus píxeles y muestra cuántos tiene.
+- **Área del hueso**. Ajustá **Alcance px** para ver la franja alrededor de todo el tramo y pulsá **Vincular área**. El alcance decide qué píxeles se capturan. **Influencia px** decide cómo se doblan cerca del pivote.
+- **Una selección para toda la cadena**. Dibujá la máscara antes de crear los tramos. Al pulsar **Enter**, cada píxel pintado de la máscara queda vinculado al tramo más cercano. Así podés seleccionar una pata completa una sola vez.
 
-Para encadenar piezas, elegí un **Padre** al crear el siguiente hueso. El pivote del hijo se une al extremo del padre, incluso entre capas. Si ambos están en la misma capa, el hijo puede tomar píxeles de la selección del padre según la distancia a cada tramo. En **Unión con el padre**, **Influencia px** ajusta la transición de giro cerca de la unión. Con cero, la pieza gira rígidamente.
+### Posar y retocar
 
-**Giro (FK)** mueve un hueso y sus descendientes. **Objetivo (IK)** mueve el extremo de una cadena con el anclaje fijo. Elegí cuántos huesos participan y hacia qué lado se flexiona. Si el objetivo está fuera del alcance, la cadena se extiende conservando la longitud de sus tramos.
+En **Posar**, **Giro (FK)** rota un hueso y sus descendientes. **Objetivo (IK)** dobla la cadena al arrastrar su extremo. El inspector permite ajustar el número de tramos y el sentido de flexión. Arrastrar la raíz traslada el conjunto.
 
-La rotación toma los colores originales por vecino más cercano. El pivote funciona como articulación fija y cada cuadro conserva sus píxeles editables. El formato `.pixelcraft` 3 abre proyectos de las versiones 1 y 2.
+**Aplicar aquí** guarda la pose en el cuadro actual. **+ Cuadro con pose** la guarda en una copia. Podés usar **Retocar con lápiz** para ajustar píxeles de ese hueso en ese cuadro y **Guardar una postura** para reutilizarlos en otra animación del personaje.
+
+![Lumbre en modo Posar con el control de objetivo IK](docs/esqueleto-ik.png)
 
 ## Animación y capas
 

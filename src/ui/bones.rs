@@ -1,9 +1,9 @@
+mod editing;
 use super::*;
 use crate::rig::{self, Placement};
 
 #[derive(Clone, Copy)]
 enum Drag {
-    Bind([i32; 2]),
     Pivot([i32; 2], Placement),
     Tip,
     Goal,
@@ -13,12 +13,12 @@ pub(super) struct BoneEditor {
     pub(super) split: Option<super::bone_binding::SplitDialog>,
     pub(super) capture_area: bool,
     pub(super) reach: u8,
-    context: Option<(Selection, u64)>,
+    context: Option<(Selection, u64, RigMode)>,
+    structure: editing::Structure,
     active: Option<String>,
     name: String,
     preset_name: String,
     variant: Option<String>,
-    axis: Option<([i32; 2], [i32; 2])>,
     pose: Option<Placement>,
     drag: Option<Drag>,
     preview: Option<TextureHandle>,
@@ -33,10 +33,6 @@ impl BoneEditor {
     pub(super) fn pending_pose(&self) -> bool {
         self.changed
     }
-    pub(super) fn choose(&mut self, name: String) {
-        self.active = Some(name);
-        self.cancel_drag();
-    }
     pub(super) fn cancel_drag(&mut self) {
         self.drag = None;
         self.pose = None;
@@ -47,17 +43,11 @@ impl BoneEditor {
         self.variant = None;
         self.context = None;
     }
-    pub(super) fn new_group(&mut self) {
-        *self = Self {
-            reach: 4,
-            radius: crate::rig::default_radius(),
-            ..Self::default()
-        };
-    }
     pub(super) fn dragging(&self) -> bool {
-        self.drag.is_some()
+        self.drag.is_some() || self.structure.dragging()
     }
     pub(super) fn release(&mut self) {
+        self.structure.cancel_pointer();
         self.drag = None;
     }
     fn invalidate(&mut self) {
@@ -68,49 +58,62 @@ impl BoneEditor {
 }
 impl Editor {
     fn sync_bones(&mut self, c: &Character, s: Selection) {
-        if self.bones.reach == 0 {
+        let context = (s, self.session.revision(), self.session.workspace.rig_mode);
+        let active = self.session.workspace.active_bone.clone();
+        self.bones.structure.sync(s, context.1, context.2);
+        if self.bones.context == Some(context) && self.bones.active == active {
+            return;
+        }
+        let selected_changed = self.bones.active != active;
+        self.bones.cancel_drag();
+        self.bones.context = Some(context);
+        self.bones.active = active;
+        let first = self.bones.reach == 0;
+        if first {
             self.bones.reach = 4;
             self.bones.radius = rig::default_radius();
             self.bones.capture_area = self.session.workspace.region.is_none();
         }
-        let context = (s, self.session.revision());
-        if self.bones.context != Some(context) {
-            if self
-                .bones
-                .context
-                .is_some_and(|(old, _)| old.character != s.character || old.layer != s.layer)
-            {
-                self.bones.active = None;
-                self.bones.name.clear();
+        if let Some(label) = self.bones.active.as_deref()
+            && let Ok(b) = rig::find(c, s.layer, label)
+        {
+            self.bones.parent = b.parent.clone();
+            self.bones.radius = b.radius;
+            if selected_changed || first {
+                self.bones.capture_area =
+                    self.session.workspace.region.is_none() && b.reach.is_some();
+                self.bones.reach = b.reach.unwrap_or(4);
+                self.bones.name = b.name.clone();
             }
-            self.bones.cancel_drag();
-            self.bones.axis = None;
-            self.bones.context = Some(context);
-
-            if let Some(n) = &self.session.workspace.edit_bone {
-                self.bones.active = Some(n.clone());
-            }
-            if let Some(label) = self.bones.active.as_ref() {
-                if let Ok(b) = rig::find(c, s.layer, label) {
-                    self.bones.parent = b.parent.clone();
-                    self.bones.radius = b.radius;
-                    self.bones.capture_area = b.reach.is_some();
-                    self.bones.reach = b.reach.unwrap_or(4);
-                    let k = crate::skeleton::current(c.frame(s).unwrap(), b);
-                    self.bones.goal = Some(crate::skeleton::joint(b, k));
-                    self.bones.pose = Some(
-                        rig::key(c.frame(s).unwrap(), s.layer, label)
-                            .map_or(b.rest.reference, |k| k.placement),
-                    );
-                } else {
-                    self.bones.active = None;
-                }
-            }
+            let pose = crate::skeleton::world(c, c.frame(s).unwrap(), b);
+            self.bones.goal = Some(crate::skeleton::joint(b, pose));
+            self.bones.pose = Some(pose);
+            self.bones.structure.owned = rig::owned(c, s, label).ok();
+        } else {
+            self.bones.structure.owned = None;
         }
     }
     pub(super) fn begin_bone(&mut self, c: &Character, s: Selection, point: [i32; 2]) {
         self.sync_bones(c, s);
         self.session.workspace.playing = false;
+        if self.session.workspace.rig_mode == RigMode::Edit {
+            self.begin_structure(c, s, point);
+            return;
+        }
+        let Some((name, handle)) = self.bone_hit(c, s, point, true) else {
+            return;
+        };
+        if self.bones.active.as_deref() != Some(&name) {
+            if self.bones.changed {
+                self.note("Aplicá o descartá la pose antes de elegir otro hueso.");
+                return;
+            }
+            self.session.workspace.active_bone = Some(name);
+            self.sync_bones(c, s);
+        }
+        if handle.is_none() {
+            return;
+        }
         if let Some(label) = &self.bones.active {
             let b = rig::find(c, s.layer, label).unwrap();
             if self.session.workspace.ik_mode && b.parent.is_some() {
@@ -129,34 +132,31 @@ impl Editor {
                     },
                 );
             }
-        } else {
-            let pivot = self
-                .bones
-                .parent
-                .as_deref()
-                .and_then(|n| crate::skeleton::bone(c, n).ok())
-                .map_or(point, |b| {
-                    crate::skeleton::joint(b, crate::skeleton::current(c.frame(s).unwrap(), b))
-                });
-            self.bones.axis = Some((pivot, point));
-            self.bones.drag = Some(Drag::Bind(pivot));
         }
     }
     pub(super) fn move_bone(&mut self, c: &Character, s: Selection, point: [i32; 2]) {
+        if self.session.workspace.rig_mode == RigMode::Edit {
+            self.bones.structure.pointer_to(point);
+            return;
+        }
         match self.bones.drag {
             None => {}
             Some(Drag::Goal) => {
-                self.bones.goal = Some(point);
-                self.bones.invalidate();
+                if self.bones.goal != Some(point) {
+                    self.bones.goal = Some(point);
+                    self.bones.invalidate();
+                }
             }
-            Some(Drag::Bind(a)) => self.bones.axis = Some((a, point)),
             Some(Drag::Pivot(a, p)) => {
                 let pivot = [
                     (p.pivot[0] + point[0] - a[0]).clamp(0, c.width as i32 - 1),
                     (p.pivot[1] + point[1] - a[1]).clamp(0, c.height as i32 - 1),
                 ];
-                self.bones.pose = Some(Placement { pivot, ..p });
-                self.bones.invalidate();
+                let pose = Placement { pivot, ..p };
+                if self.bones.pose != Some(pose) {
+                    self.bones.pose = Some(pose);
+                    self.bones.invalidate();
+                }
             }
             Some(Drag::Tip) => {
                 let Some(p) = self.bones.pose else { return };
@@ -167,11 +167,14 @@ impl Editor {
                     };
                     let degrees =
                         (angle(p.pivot, point) - angle(b.rest.reference.pivot, b.tip)).to_degrees();
-                    self.bones.pose = Some(Placement {
+                    let next = Placement {
                         angle: ((degrees + 180.).rem_euclid(360.) - 180.).round() as i16,
                         ..p
-                    });
-                    self.bones.invalidate();
+                    };
+                    if self.bones.pose != Some(next) {
+                        self.bones.pose = Some(next);
+                        self.bones.invalidate();
+                    }
                 }
             }
         }
@@ -244,6 +247,10 @@ impl Editor {
         if self.session.workspace.tool != Tool::Bone {
             return;
         }
+        if self.session.workspace.rig_mode == RigMode::Edit {
+            self.draw_structure(pen, rect, scale, c, s);
+            return;
+        }
         let pos = |p: [f32; 2]| rect.min + vec2((p[0] + 0.5) * scale, (p[1] + 0.5) * scale);
         let segment = |a: Pos2, b: Pos2, col: Color32, selected: bool| {
             pen.line_segment(
@@ -266,55 +273,36 @@ impl Editor {
                 {
                     continue;
                 }
-                let placement = self
+                let p = self
                     .bones
                     .axes
                     .iter()
                     .find(|(n, _)| n == &bone.name)
                     .map(|(_, p)| *p)
-                    .or_else(|| {
-                        rig::key(c.frame(s).unwrap(), bone.layer, &bone.name).map(|k| k.placement)
-                    });
-                if let Some(p) = placement {
-                    let a = pos(p.pivot.map(|v| v as f32));
-                    let end = pos(bone.end(p));
-                    if selected && self.bones.capture_area {
-                        super::bone_binding::capsule(
-                            pen,
-                            a,
-                            end,
-                            f32::from(self.bones.reach) * scale,
-                        );
-                    }
-                    if selected && bone.parent.is_some() && bone.radius > 0 {
-                        pen.circle_stroke(
-                            a,
-                            f32::from(bone.radius) * scale,
-                            Stroke::new(1.0_f32, AMBER.gamma_multiply(0.65)),
-                        );
-                    }
-                    segment(
+                    .unwrap_or_else(|| crate::skeleton::world(c, c.frame(s).unwrap(), bone));
+                let a = pos(p.pivot.map(|v| v as f32));
+                let end = pos(bone.end(p));
+                if selected && self.bones.capture_area {
+                    super::bone_binding::capsule(pen, a, end, f32::from(self.bones.reach) * scale);
+                }
+                if selected && bone.parent.is_some() && bone.radius > 0 {
+                    pen.circle_stroke(
                         a,
-                        end,
-                        if selected {
-                            ACCENT
-                        } else {
-                            Color32::from_rgb(231, 206, 174)
-                        },
-                        selected,
+                        f32::from(bone.radius) * scale,
+                        Stroke::new(1.0_f32, AMBER.gamma_multiply(0.65)),
                     );
                 }
+                segment(
+                    a,
+                    end,
+                    if selected {
+                        ACCENT
+                    } else {
+                        Color32::from_rgb(231, 206, 174)
+                    },
+                    selected,
+                );
             }
-        }
-        if self.bones.active.is_none()
-            && let Some((a, b)) = self.bones.axis
-        {
-            let a = pos(a.map(|v| v as f32));
-            let b = pos(b.map(|v| v as f32));
-            if self.bones.capture_area {
-                super::bone_binding::capsule(pen, a, b, f32::from(self.bones.reach) * scale);
-            }
-            segment(a, b, ACCENT, true);
         }
         if self.session.workspace.ik_mode
             && self.bones.changed
@@ -373,110 +361,27 @@ impl Editor {
     }
     pub(super) fn bone_bar(&mut self, ui: &mut Ui, c: &Character, s: Selection) {
         self.sync_bones(c, s);
-        let previous = self.bones.active.clone();
-        ComboBox::from_id_salt("grupo de hueso")
-            .width(105.)
-            .selected_text(self.bones.active.as_deref().unwrap_or("Nuevo hueso"))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.bones.active, None, "Nuevo hueso");
-                for b in c.bones.iter().filter(|b| b.layer == s.layer) {
-                    ui.selectable_value(&mut self.bones.active, Some(b.name.clone()), &b.name);
-                }
-            });
-        if previous != self.bones.active {
-            self.session.workspace.edit_bone = None;
-            self.bones.cancel_drag();
-            self.sync_bones(c, s);
-        }
-
-        ui.separator();
-        if let Some(label) = self.bones.active.as_deref() {
-            if rig::find(c, s.layer, label).is_ok_and(|b| b.parent.is_some()) {
-                let was = self.session.workspace.ik_mode;
-                ui.selectable_value(&mut self.session.workspace.ik_mode, false, "Giro (FK)")
-                    .on_hover_text("Girar el hueso y sus descendientes.");
-                ui.selectable_value(&mut self.session.workspace.ik_mode, true, "Objetivo (IK)")
-                    .on_hover_text("Mover el extremo para doblar la cadena.");
-                if was != self.session.workspace.ik_mode {
-                    self.bones.cancel_drag();
-                }
-            }
-        } else {
-            ui.selectable_value(&mut self.bones.capture_area, false, "Selección exacta")
-                .on_hover_text("Vincular únicamente los píxeles de la selección.");
-            ui.selectable_value(&mut self.bones.capture_area, true, "Área del hueso")
-                .on_hover_text("Capturar píxeles en todo el alcance del tramo.");
-        }
-        if self.session.workspace.tab != Tab::Rig && ui.button("Propiedades").clicked() {
-            self.session.workspace.tab = Tab::Rig;
-        }
+        self.rig_toolbar(ui, c, s);
     }
     pub(super) fn bone_inspector(&mut self, ui: &mut Ui, c: &Character, s: Selection) {
         self.sync_bones(c, s);
-        let active = self.bones.active.clone();
-        let Some(label) = active else {
-            line_title(ui, "Nuevo hueso");
-            ui.add(
-                TextEdit::singleline(&mut self.bones.name)
-                    .hint_text("Nombre del hueso")
-                    .desired_width(ui.available_width()),
-            );
-            if self.bones.capture_area {
-                ui.add(Slider::new(&mut self.bones.reach, 1..=32).text("Alcance px"))
-                    .on_hover_text("Distancia máxima desde el tramo para vincular píxeles.");
-            }
-            self.joint_controls(ui, c, s, None);
-            let mask = self.session.workspace.region.clone();
-            let tip = if !self.bones.capture_area && mask.as_ref().is_none_or(|m| m.count() == 0) {
-                "Seleccioná los píxeles de la articulación."
-            } else {
-                "Arrastrá en el lienzo desde la articulación hasta la punta."
-            };
-            if self.bones.axis.is_none() {
-                ui.label(tip);
-            }
-            let can = (self.bones.capture_area || mask.as_ref().is_some_and(|a| a.count() > 0))
-                && self.bones.axis.is_some_and(|(a, b)| a != b)
-                && !self.bones.name.trim().is_empty();
-            if ui
-                .add_enabled(can, Button::new("Crear hueso"))
-                .on_hover_text(tip)
-                .clicked()
-            {
-                let (pivot, tip) = self.bones.axis.unwrap();
-                let label = self.bones.name.trim().to_owned();
-                match self.session.edit(
-                    s,
-                    Edit::BindBone {
-                        name: label.clone(),
-                        area: mask,
-                        reach: self.bones.capture_area.then_some(self.bones.reach),
-                        pivot,
-                        tip,
-                        parent: self.bones.parent.clone(),
-                        radius: self.bones.radius,
-                    },
-                ) {
-                    Ok(()) => {
-                        self.after_edit();
-                        self.session.workspace.edit_bone = Some(label.clone());
-                        self.bones.active = Some(label);
-                        self.bones.cancel_drag();
-                        self.bones.name.clear();
-                        self.session.workspace.region = None;
-                    }
-                    Err(e) => self.note(e),
-                }
-            }
-            ui.separator();
+        if self.session.workspace.rig_mode == RigMode::Edit {
+            self.structure_inspector(ui, c, s);
+            return;
+        }
+        self.bone_picker(ui, c, s);
+        let Some(label) = self.bones.active.clone() else {
+            ui.label("Elegí un hueso del lienzo para posar.");
             return;
         };
-        let b = rig::find(c, s.layer, &label).unwrap();
+        let Ok(b) = rig::find(c, s.layer, &label) else {
+            return;
+        };
         let key = rig::key(c.frame(s).unwrap(), s.layer, &label);
         let mut pose = self.bones.pose.unwrap_or(b.rest.reference);
         let mut changed = false;
         let has_parent = b.parent.is_some();
-        object_title(ui, &label, "Pose del hueso");
+        line_title(ui, "Pose del cuadro");
         let ik = has_parent && self.session.workspace.ik_mode;
         if ik {
             let depth = crate::skeleton::chain(c, &label).map_or(2, |v| v.len());
@@ -624,16 +529,12 @@ impl Editor {
                     self.after_edit();
                     self.bones.cancel_drag();
                     self.session.workspace.region = None;
-                    self.session.workspace.edit_bone = Some(label.clone());
+                    self.session.workspace.active_bone = Some(label.clone());
                 }
                 Err(e) => self.note(e),
             }
         }
         ui.add_space(6.);
-        ui.collapsing("Unión con el padre", |ui| {
-            self.joint_controls(ui, c, s, Some(&label))
-        });
-        self.binding_details(ui, c, s, &label);
         ui.add_enabled_ui(key.is_some() && !self.bones.changed,|ui|{
             if ui.button("Retocar con lápiz").on_hover_text("Los píxeles añadidos y borrados pasan a formar parte de este hueso en este cuadro.").clicked(){
                 self.session.workspace.edit_bone=Some(label.clone());self.session.workspace.region=None;self.set_tool(Tool::Pencil);

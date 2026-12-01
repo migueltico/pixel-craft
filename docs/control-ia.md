@@ -123,3 +123,23 @@ Para guardar el resultado en una copia del cuadro, enviá esta operación con `a
 ```
 
 `at` es una fracción interior del segmento. La creación del hijo y el reparto de las posturas son un solo cambio reversible del personaje. `set_workspace` admite `tab: "rig"` para el inspector del esqueleto. Para mostrar los controles de selección mágica en la barra sobre el lienzo, usá `{"tool":"magic","selection_shape":"lasso","selection_combine":"add"}`. Las operaciones de máscara admiten `replace`, `add`, `subtract` e `intersect` desde la ventana y desde MCP.
+
+### Cadenas, articulaciones y asignación exacta
+
+Una cadena define un nombre por tramo y un punto adicional para su extremo. Para crear una rama, indicá el `parent` y empezá en su punta de reposo. Se admiten hasta 64 huesos por personaje. Con `area`, los píxeles pintados se reparten según la distancia al tramo. Con `reach`, el alcance limita la captura. Un esqueleto también puede crearse sobre una capa vacía.
+
+```json
+{"steps":[
+  {"operation":{"type":"create_bone_chain","names":["Muslo","Pierna","Pie"],"points":[[4,2],[4,6],[5,10],[8,11]],"reach":2}},
+  {"operation":{"type":"move_bone_joint","name":"Pierna","joint":"head","to":[5,6]}},
+  {"operation":{"type":"rename_bone","name":"Pie","new":"Pata"}}
+]}
+```
+
+`move_bone_joint` edita `head` o `tip` en reposo y conserva las imágenes existentes. Para mover los píxeles en una pose, usá `pose_bone` o `solve_ik`. `assign_bone` reemplaza el grupo del cuadro activo y actualiza el grupo de referencia para su reutilización. Acepta `area`, la máscara activa o `reach`. Un área sin píxeles pintados devuelve un error y conserva la asignación anterior.
+
+```json
+{"steps":[{"operation":{"type":"assign_bone","name":"Pata","area":{"runs":[[10,5,7],[11,6,8]]}}}]}
+```
+
+Para comprobar la asignación, elegí el hueso mediante `set_workspace` con `{"tool":"bone","tab":"rig","rig_mode":"edit","active_bone":"Pata"}` y consultá `project_info.active_binding`. Devuelve el nombre, `pixel_count` y la máscara exacta de ese cuadro. `rig_mode:"pose"` muestra los controles FK e IK. `edit_bone` elige el destino de un retoque de píxeles.

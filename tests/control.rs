@@ -588,3 +588,187 @@ fn exact_and_capsule_binding_capture_only_their_pixels_and_subdivision_round_tri
         assert_eq!(&bitmap(&mut client), expected);
     }
 }
+#[test]
+fn chain_editing_and_exact_rebinding_preserve_art_and_move_only_owned_pixels() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = Client::start(dir.path(), false);
+    app.call(
+        "new_project",
+        json!({"name":"Vínculos","character":"Marioneta","width":16,"height":16}),
+    );
+    let edit =
+        |app: &mut Client, op: Value| app.data("apply_edits", json!({"steps":[{"operation":op}]}));
+    let image = |app: &mut Client| {
+        STANDARD
+            .decode(
+                app.data("read_frame", json!({"include_rgba":true}))["rgba"]
+                    .as_str()
+                    .unwrap(),
+            )
+            .unwrap()
+    };
+    let owned = |app: &mut Client, name: &str| {
+        app.data(
+            "set_workspace",
+            json!({"tool":"bone","tab":"rig","active_bone":name}),
+        );
+        app.data("project_info", json!({}))["active_binding"].clone()
+    };
+    let paint = |app: &mut Client, p: [i32; 2], color: &str| {
+        edit(
+            app,
+            json!({"type":"paint","tool":"pencil","size":1,"color":color,"points":[p]}),
+        );
+    };
+    for (p, color) in [
+        ([2, 4], "#FF9511"),
+        ([4, 4], "#996600"),
+        ([8, 5], "#F05E20"),
+        ([12, 12], "#EECC44"),
+        ([14, 12], "#405090"),
+    ] {
+        paint(&mut app, p, color);
+    }
+    let original = image(&mut app);
+    edit(
+        &mut app,
+        json!({"type":"create_bone_chain","names":["Muslo","Pierna","Pie"],"points":[[2,3],[6,3],[10,5],[12,8]],"area":{"runs":[[4,2,4],[5,8,8],[12,12,12]]},"radius":0}),
+    );
+    assert_eq!(image(&mut app), original);
+    assert_eq!(owned(&mut app, "Muslo")["pixel_count"], 2);
+    assert_eq!(owned(&mut app, "Pierna")["pixel_count"], 1);
+    assert_eq!(owned(&mut app, "Pie")["area"], json!({"runs":[[12,12,12]]}));
+    edit(&mut app, json!({"type":"add_clip","name":"Paso"}));
+    edit(
+        &mut app,
+        json!({"type":"pose_bone","name":"Pierna","placement":{"pivot":[6,3],"angle":45},"new_frame":true}),
+    );
+    let posed = image(&mut app);
+    assert_ne!(posed, original);
+    let rest = |app: &mut Client, i: i32| {
+        app.call(
+            "select_context",
+            json!({"selection":{"character":0,"clip":0,"frame":i,"layer":0}}),
+        );
+    };
+    for (name, end, to) in [
+        ("Muslo", "head", [1, 3]),
+        ("Pierna", "head", [6, 4]),
+        ("Pie", "tip", [13, 8]),
+    ] {
+        edit(
+            &mut app,
+            json!({"type":"move_bone_joint","name":name,"joint":end,"to":to}),
+        );
+        assert_eq!(image(&mut app), posed);
+    }
+    let info = app.data("project_info", json!({}));
+    let bones = &info["characters"][0]["bones"];
+    assert_eq!(bones[0]["pivot"], json!([1, 3]));
+    assert_eq!(bones[0]["tip"], json!([6, 4]));
+    assert_eq!(bones[1]["pivot"], bones[0]["tip"]);
+    assert_eq!(bones[1]["tip"], json!([10, 5]));
+    assert_eq!(bones[2]["pivot"], bones[1]["tip"]);
+    assert_eq!(bones[2]["tip"], json!([13, 8]));
+    rest(&mut app, 0);
+    assert_eq!(image(&mut app), original);
+    app.call(
+        "select_pixels",
+        json!({"area":[4,4,1,1],"painted_only":true}),
+    );
+    edit(&mut app, json!({"type":"assign_bone","name":"Muslo"}));
+    assert_eq!(owned(&mut app, "Muslo")["area"], json!({"runs":[[4,4,4]]}));
+    assert_eq!(image(&mut app), original);
+    app.call("history", json!({"redo":false}));
+    assert_eq!(owned(&mut app, "Muslo")["pixel_count"], 2);
+    app.call("history", json!({"redo":true}));
+    let before = app.data("project_info", json!({}))["revision"].clone();
+    let fail=app.raw("apply_edits",json!({"steps":[{"operation":{"type":"move_bone_joint","name":"Muslo","joint":"tip","to":[1,3]}}]}));
+    assert_eq!(fail["isError"], true);
+    assert_eq!(app.data("project_info", json!({}))["revision"], before);
+    edit(
+        &mut app,
+        json!({"type":"rename_bone","name":"Muslo","new":"Cadera"}),
+    );
+    let file = dir.path().join("cadena.pixelcraft");
+    app.call("save_project", json!({"path":file}));
+    app.call("open_project", json!({"path":file}));
+    rest(&mut app, 1);
+    assert_eq!(image(&mut app), posed);
+    rest(&mut app, 0);
+    assert_eq!(image(&mut app), original);
+    assert_eq!(owned(&mut app, "Cadera")["pixel_count"], 1);
+    assert_eq!(
+        app.data("project_info", json!({}))["characters"][0]["bones"][1]["parent"],
+        "Cadera"
+    );
+    edit(
+        &mut app,
+        json!({"type":"pose_bone","name":"Cadera","placement":{"pivot":[1,5],"angle":0},"new_frame":true}),
+    );
+    let moved = image(&mut app);
+    fn px(img: &[u8], x: usize, y: usize) -> &[u8] {
+        &img[(y * 16 + x) * 4..(y * 16 + x + 1) * 4]
+    }
+    assert_eq!(px(&moved, 4, 6), px(&original, 4, 4));
+    assert_eq!(px(&moved, 4, 4)[3], 0);
+    assert_eq!(px(&moved, 2, 4), px(&original, 2, 4));
+    assert_eq!(px(&moved, 14, 12), px(&original, 14, 12));
+}
+#[test]
+fn reparenting_attaches_the_rest_joint_and_rebinding_preserves_translucent_overlaps() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = Client::start(dir.path(), false);
+    app.call(
+        "new_project",
+        json!({"name":"Solapes","character":"Pieza","width":16,"height":16}),
+    );
+    let op = |app: &mut Client, v: Value| {
+        app.call("apply_edits", json!({"steps":[{"operation":v}]}));
+    };
+    let rgba = |app: &mut Client| {
+        app.data("read_frame", json!({"layer":0,"include_rgba":true}))["rgba"].clone()
+    };
+    for (i, (x, color)) in [
+        (2, [50u8, 193, 179, 117]),
+        (5, [188, 84, 32, 153]),
+        (9, [113, 70, 204, 207]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        op(
+            &mut app,
+            json!({"type":"set_pixels","x":x,"y":3,"width":1,"height":1,"rgba":STANDARD.encode(color)}),
+        );
+        op(
+            &mut app,
+            json!({"type":"create_bone_chain","names":[format!("Grupo {i}")],"points":[[x,3],[x,7]],"area":[x,3,1,1]}),
+        );
+    }
+    for i in [1, 2] {
+        op(
+            &mut app,
+            json!({"type":"pose_bone","name":format!("Grupo {i}"),"placement":{"pivot":[2,3],"angle":0}}),
+        );
+    }
+    let blended = rgba(&mut app);
+    op(
+        &mut app,
+        json!({"type":"assign_bone","name":"Grupo 1","area":[2,3,1,1]}),
+    );
+    assert_eq!(rgba(&mut app), blended);
+    app.call("set_workspace", json!({"active_bone":"Grupo 0"}));
+    assert_eq!(
+        app.data("project_info", json!({}))["active_binding"]["pixel_count"],
+        1
+    );
+    op(
+        &mut app,
+        json!({"type":"link_bone","name":"Grupo 1","parent":"Grupo 0","radius":0}),
+    );
+    let info = app.data("project_info", json!({}));
+    let b = &info["characters"][0]["bones"];
+    assert_eq!(b[1]["pivot"], b[0]["tip"]);
+    assert_eq!(b[1]["tip"], json!([5, 7]));
+}

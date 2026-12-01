@@ -120,12 +120,12 @@ impl Editor {
             });
     }
     fn view_options(&mut self, ui: &mut Ui, compact: bool) {
-        if icon(ui, 0xe710, "Acercar", false).clicked() {
+        if icon(ui, Icon::Plus, "Acercar", false).clicked() {
             self.zoom(1);
         }
         if button(
             ui,
-            ' ',
+            None,
             &format!("{}×", self.board.zoom.max(1)),
             "Ajustar lienzo",
             Tone::Quiet,
@@ -134,13 +134,13 @@ impl Editor {
         {
             self.fit_canvas();
         }
-        if icon(ui, 0xe738, "Alejar", false).clicked() {
+        if icon(ui, Icon::Minus, "Alejar", false).clicked() {
             self.zoom(-1);
         }
         if !compact {
             if icon(
                 ui,
-                0xe81e,
+                Icon::Layers,
                 "Piel de cebolla (O). Comparar los cuadros vecinos.",
                 self.session.workspace.onion,
             )
@@ -150,7 +150,7 @@ impl Editor {
             }
             if icon(
                 ui,
-                0xf0e2,
+                Icon::Grid,
                 "Cuadrícula (G). Mostrar el límite de cada píxel.",
                 self.session.workspace.grid,
             )

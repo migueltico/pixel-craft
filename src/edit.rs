@@ -26,6 +26,24 @@ pub enum Edit {
         height: u32,
         rgba: String,
     },
+    /// Create a connected chain in rest coordinates. Exact pixels are distributed to the nearest segment.
+    CreateBoneChain(crate::rig::Chain),
+    /// Move a structural joint in rest coordinates while preserving all frame drawings.
+    MoveBoneJoint {
+        name: String,
+        joint: crate::rig::Joint,
+        to: [i32; 2],
+    },
+    /// Replace the named group's pixels with the active selection or capsule.
+    AssignBone {
+        name: String,
+        area: Option<crate::selection::Area>,
+        reach: Option<u8>,
+    },
+    RenameBone {
+        name: String,
+        new: String,
+    },
     /// Bind painted pixels from an exact mask, or from the capsule when reach is specified.
     BindBone {
         name: String,
@@ -195,7 +213,10 @@ impl Edit {
             Self::Paint { region, .. }
             | Self::Transform { region, .. }
             | Self::Gradient(pixels::Gradient { region, .. }) => region,
-            Self::BindBone { area, .. } | Self::CaptureBone { area, .. } => area,
+            Self::CreateBoneChain(chain) => &mut chain.area,
+            Self::AssignBone { area, .. }
+            | Self::BindBone { area, .. }
+            | Self::CaptureBone { area, .. } => area,
             _ => return self,
         };
         if target.is_none() {
@@ -303,6 +324,22 @@ pub fn apply_target(
 
 fn edit_character(c: &mut Character, mut s: Selection, op: Edit) -> Result<Selection> {
     match op {
+        Edit::CreateBoneChain(chain) => {
+            editable(c, s)?;
+            crate::rig::create_chain(c, s, chain)?;
+        }
+        Edit::MoveBoneJoint { name, joint, to } => {
+            editable(c, s)?;
+            crate::rig::move_joint(c, s, &name, joint, to)?;
+        }
+        Edit::AssignBone { name, area, reach } => {
+            editable(c, s)?;
+            crate::rig::assign(c, s, &name, area.as_ref(), reach)?;
+        }
+        Edit::RenameBone { name, new } => {
+            editable(c, s)?;
+            crate::rig::rename_bone(c, s, &name, &new)?;
+        }
         Edit::BindBone {
             name,
             area,
