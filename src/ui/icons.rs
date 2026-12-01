@@ -52,6 +52,7 @@ assets! {
     Base => "base",
     Folder => "folder",
     Project => "project",
+    Radial => "radial", Mirror => "mirror", Tile => "tile", Fit=>"fit",ColorPalette=>"palette",
 }
 impl From<Tool> for Icon {
     fn from(tool: Tool) -> Self {

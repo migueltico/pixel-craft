@@ -519,7 +519,7 @@ fn effects_palettes_and_bindings_round_trip_without_repainting() {
         &composite(&p.characters[0], &p.characters[0].base)[36..40],
         &[0, 0, 0, 255]
     );
-    let original = p.palette.clone();
+    let original = p.colors.current().colors.clone();
     edit::apply(
         &mut p,
         s,
@@ -536,7 +536,7 @@ fn effects_palettes_and_bindings_round_trip_without_repainting() {
         },
     )
     .unwrap();
-    assert_ne!(p.palette, original);
+    assert_ne!(p.colors.current().colors, original);
     edit::apply(
         &mut p,
         s,
@@ -545,7 +545,7 @@ fn effects_palettes_and_bindings_round_trip_without_repainting() {
         },
     )
     .unwrap();
-    assert_eq!(p.palette, original);
+    assert_eq!(p.colors.current().colors, original);
     let dir = tempfile::tempdir().unwrap();
     let mut session = Session::start(dir.path());
     let mut bindings = session.workspace.bindings.clone();
@@ -557,13 +557,15 @@ fn effects_palettes_and_bindings_round_trip_without_repainting() {
     assert_eq!(Session::start(dir.path()).workspace.bindings, bindings);
     let mut old = serde_json::to_value(&p).unwrap();
     old["version"] = serde_json::json!(1);
+    old.as_object_mut().unwrap().remove("active_palette");
+    old["palette"] = serde_json::json!(original);
     old.as_object_mut().unwrap().remove("palettes");
     for layer in old["characters"][0]["layers"].as_array_mut().unwrap() {
         layer.as_object_mut().unwrap().remove("effects");
     }
     let decoded: Project = serde_json::from_value(old).unwrap();
     decoded.validate().unwrap();
-    assert_eq!(decoded.version, 4);
+    assert_eq!(decoded.version, 5);
     assert_eq!(decoded.characters[0].layers[0].effects, Effects::default());
 }
 #[test]
@@ -785,4 +787,31 @@ fn tiled_fill_gradients_and_radial_ink_share_one_masked_tile() {
         assert_eq!(read(&data, x, y), [80, 90, 100, 255]);
     }
     assert_eq!(data.chunks_exact(4).filter(|p| p[3] > 0).count(), 4);
+}
+#[test]
+fn version_four_preserves_saved_banks_and_the_unsaved_working_palette() {
+    use serde_json::json;
+    let (p, _) = blank();
+    let mut old = serde_json::to_value(p).unwrap();
+    old["version"] = json!(4);
+    old.as_object_mut().unwrap().remove("active_palette");
+    old["palette"] = json!(["#ABCDEF"]);
+    old["palette_groups"] = json!([{"name":"Nubes","colors":["#ABCDEF"]}]);
+    old["palettes"] = json!([{"name":"Paleta del proyecto","colors":["#112233"],"groups":[]}]);
+    let migrated: Project = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(migrated.colors.palettes.len(), 2);
+    assert_eq!(migrated.colors.palettes[0].colors, ["#112233"]);
+    let current = migrated.colors.current();
+    assert_eq!(current.name, "Paleta del proyecto 2");
+    assert_eq!(current.groups[0].name, "Nubes");
+    assert_eq!(current.colors, ["#ABCDEF"]);
+    assert_eq!(
+        migrated,
+        serde_json::from_value(serde_json::to_value(&migrated).unwrap()).unwrap()
+    );
+    old["palette"] = json!(["#112233"]);
+    old["palette_groups"] = json!([]);
+    let matched: Project = serde_json::from_value(old).unwrap();
+    assert_eq!(matched.colors.palettes.len(), 1);
+    assert_eq!(matched.colors.current().name, "Paleta del proyecto");
 }

@@ -6,6 +6,7 @@ struct Window {
     app: Editor,
     ctx: Context,
     controls: HashMap<String, Rect>,
+    screen: Vec2,
     labels: Vec<String>,
     _dir: tempfile::TempDir,
 }
@@ -37,6 +38,7 @@ impl Window {
             app: Editor::with_session(&ctx, session, None, None),
             ctx,
             controls: Default::default(),
+            screen: vec2(1550., 960.),
             labels: vec![],
             _dir: dir,
         };
@@ -47,7 +49,7 @@ impl Window {
     }
     fn frame(&mut self, events: Vec<Event>) {
         let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1550., 960.))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.screen)),
             events,
             ..Default::default()
         };
@@ -353,4 +355,197 @@ fn middle_drag_pans_fitted_canvas_and_neighbor_strokes_wrap_without_a_chord_acro
         win.app.session.workspace.region.as_ref().unwrap().count(),
         4
     );
+}
+#[test]
+fn frame_drops_use_the_pointed_edge_and_cancel_outside_or_on_escape() {
+    let mut w = Window::open();
+    let selection = w.app.session.selection();
+    agent::call(&mut w.app.session,"apply_edits",json!({"steps":[
+        {"operation":{"type":"add_layer","name":"Sombra"}},
+        {"operation":{"type":"configure_clip","frames":4,"total_ms":400,"spacing":"uniform","new_frames":"repeat"}},
+        {"selection":{"character":0,"clip":0,"frame":0,"layer":1},"operation":{"type":"paint","tool":"pencil","size":1,"color":"#223344","points":[[0,0]]}},
+        {"selection":{"character":0,"clip":0,"frame":1,"layer":0},"operation":{"type":"paint","tool":"pencil","size":1,"color":"#456789","points":[[5,0]]}},
+        {"selection":{"character":0,"clip":0,"frame":2,"layer":0},"operation":{"type":"duration","ms":150,"all":false}}
+    ]})).unwrap();
+    w.app.select(selection);
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let original = w.character().clips[0].frames.clone();
+    let first = w.control("Cuadro 1");
+    let third = w.control("Cuadro 3");
+    let drag = |w: &mut Window, from: Rect, end: Pos2| {
+        w.gesture(&[from.center(), from.center() + vec2(8., 0.), end])
+    };
+    drag(&mut w, first, third.left_center() + vec2(3., 0.));
+    let expected = [
+        original[1].clone(),
+        original[0].clone(),
+        original[2].clone(),
+        original[3].clone(),
+    ];
+    assert_eq!(w.character().clips[0].frames, expected);
+    assert_eq!(w.app.session.selection().frame, 1);
+    w.app.travel(false);
+    w.frame(vec![]);
+    let last = w.control("Cuadro 4");
+    drag(&mut w, first, last.right_center() - vec2(3., 0.));
+    assert_eq!(w.character().clips[0].frames[3], original[0]);
+    drag(&mut w, last, first.left_center() + vec2(2., 0.));
+    assert_eq!(w.character().clips[0].frames, original);
+    let rev = w.app.session.revision();
+    let second = w.control("Cuadro 2");
+    drag(&mut w, first, second.left_center() + vec2(2., 0.));
+    assert_eq!(w.app.session.revision(), rev);
+    let outside = first.center() - vec2(0., 95.);
+    drag(&mut w, first, outside);
+    assert_eq!(w.app.session.revision(), rev);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    for remote in [false, true] {
+        w.frame(vec![
+            Event::PointerMoved(first.center()),
+            button(first.center(), true),
+        ]);
+        w.frame(vec![Event::PointerMoved(last.center())]);
+        assert!(w.app.dragged_frame.is_some());
+        if remote {
+            w.app.edit(Edit::RenameProject {
+                name: "Revisión nueva".into(),
+            });
+        } else {
+            w.key(Key::Escape);
+        }
+        w.frame(vec![button(last.center(), false)]);
+        assert!(w.app.dragged_frame.is_none());
+        assert_eq!(w.character().clips[0].frames, original);
+    }
+    w.click("Cuadro 01");
+    w.click("Desde 0");
+    w.frame(vec![]);
+    assert!(w.controls.contains_key("Cuadro 0"));
+    assert_eq!(w.app.session.workspace.frame_number_origin, 0);
+}
+#[test]
+fn radial_mirror_tile_and_floating_fit_have_independent_hit_targets() {
+    let mut w = Window::open();
+    w.key(Key::B);
+    w.app.session.workspace.region = None;
+    for width in [1550., 1024.] {
+        w.screen.x = width;
+        w.frame(vec![]);
+        w.frame(vec![]);
+        let radial = w.control("Simetría radial");
+        let mirror = w.control("Dibujo en espejo");
+        let tile = w.control("Mosaico editable");
+        assert!(radial.right() <= mirror.left() && mirror.right() <= tile.left());
+        w.click("Simetría radial");
+        w.click("4×");
+        assert_eq!(w.app.session.workspace.pattern.radial, 4);
+        w.click("Dibujo en espejo");
+        w.click("Vertical");
+        assert_eq!(
+            w.app.session.workspace.pattern.mirror,
+            crate::pattern::Axes::Y
+        );
+        w.click("Mosaico editable");
+        w.click("Ambos ejes");
+        assert_eq!(
+            w.app.session.workspace.pattern.tile,
+            crate::pattern::Axes::Both
+        );
+        assert_eq!(w.app.session.workspace.pattern.radial, 4);
+        w.gesture(&[pos2(6., 10.)]);
+        w.app.session.workspace.zoom = 40;
+        w.app.session.workspace.pan = [25., 31.];
+        w.frame(vec![]);
+        let pixels = w.pixels();
+        let rev = w.app.session.revision();
+        let nav = w.control("Ajustar a la ventana");
+        assert!(nav.top() > radial.bottom() + 100. && nav.right() <= w.screen.x);
+        w.click("Ajustar a la ventana");
+        assert_eq!(w.app.session.workspace.pan, [0., 0.]);
+        assert_eq!(w.app.session.workspace.zoom, 0);
+        assert_eq!(w.pixels(), pixels);
+        assert_eq!(w.app.session.revision(), rev);
+    }
+}
+#[test]
+fn palette_rows_own_their_new_colors_and_categories() {
+    let mut w = Window::open();
+    let initial = w.app.session.project().colors.current().clone();
+    w.click("Nueva paleta");
+    w.frame(vec![]);
+    w.click("Crear paleta");
+    let bank = w.app.session.project().colors.current().clone();
+    assert!(bank.colors.is_empty());
+    w.click("Añadir primer color…");
+    w.frame(vec![]);
+    assert!(
+        w.labels
+            .iter()
+            .any(|l| l.contains("Paletas") && l.ends_with(&bank.name))
+    );
+    w.click("Añadir color");
+    assert_eq!(w.app.session.project().colors.current().colors.len(), 1);
+    w.click(&format!("Añadir a {}", initial.name));
+    w.click("Nueva categoría…");
+    w.frame(vec![]);
+    assert!(
+        w.labels
+            .iter()
+            .any(|l| l.contains("Paletas") && l.ends_with(&initial.name))
+    );
+    w.click("Crear categoría");
+    let lib = &w.app.session.project().colors;
+    assert_eq!(lib.current().name, initial.name);
+    assert_eq!(lib.current().groups.len(), 1);
+    assert!(
+        lib.palettes
+            .iter()
+            .find(|b| b.name == bank.name)
+            .unwrap()
+            .groups
+            .is_empty()
+    );
+    w.click(&format!("Paleta {}", bank.name));
+    assert_eq!(w.app.session.project().colors.current().colors.len(), 1);
+}
+#[test]
+fn dragging_against_a_timeline_edge_reaches_offscreen_frames() {
+    let mut w = Window::open();
+    w.screen = vec2(1120., 800.);
+    agent::call(&mut w.app.session,"apply_edits",json!({"steps":[
+        {"operation":{"type":"configure_clip","frames":24,"total_ms":2400,"spacing":"uniform","new_frames":"repeat"}},
+        {"selection":{"character":0,"clip":0,"frame":0,"layer":0},"operation":{"type":"paint","tool":"pencil","size":1,"color":"#076543","points":[[0,0]]}}
+    ]})).unwrap();
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let original = w.character().clips[0].frames[0].clone();
+    let first = w.control("Cuadro 1").center();
+    // Use the dock's right boundary, shared with the right side of the canvas header.
+    let edge = pos2(w.control("Mosaico editable").right() - 4., first.y);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    w.frame(vec![Event::PointerMoved(first), button(first, true)]);
+    w.frame(vec![Event::PointerMoved(edge)]);
+    for _ in 0..120 {
+        w.frame(vec![]);
+    }
+    assert!(w.app.dragged_frame.is_some());
+    w.frame(vec![button(edge, false)]);
+    w.frame(vec![]);
+    let destination = w.app.session.selection().frame;
+    assert!(
+        destination >= 20,
+        "El arrastre llegó al puesto {destination}"
+    );
+    assert_eq!(w.character().clips[0].frames[destination], original);
 }

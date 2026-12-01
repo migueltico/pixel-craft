@@ -246,6 +246,36 @@ pub enum Edit {
     DuplicateLayer {
         name: String,
     },
+    CreatePalette {
+        name: String,
+        preset: Option<String>,
+    },
+    DuplicatePalette {
+        source: String,
+        name: String,
+    },
+    RenamePalette {
+        source: String,
+        name: String,
+    },
+    RemovePalette {
+        name: String,
+    },
+    MovePalette {
+        name: String,
+        before: Option<String>,
+    },
+    TransferSwatch {
+        source: String,
+        palette: String,
+        color: String,
+        group: Option<String>,
+    },
+    TransferPaletteGroup {
+        source: String,
+        palette: String,
+        name: String,
+    },
     SavePalette {
         name: String,
     },
@@ -315,27 +345,47 @@ pub fn apply_target(
             p.canvas_default = Some([width, height]);
         }
         Edit::RenameProject { name: value } => p.name = name(&value)?,
+        Edit::CreatePalette { name, preset } => p.colors.create(&name, preset.as_deref())?,
+        Edit::DuplicatePalette { source, name } => p.colors.duplicate(&source, &name)?,
+        Edit::RenamePalette { source, name } => p.colors.rename(&source, &name)?,
+        Edit::RemovePalette { name } => p.colors.remove(&name)?,
+        Edit::MovePalette { name, before } => p.colors.reorder(&name, before.as_deref())?,
+        Edit::TransferSwatch {
+            source,
+            palette,
+            color,
+            group,
+        } => p
+            .colors
+            .transfer_color(&source, &palette, &color, group.as_deref())?,
+        Edit::TransferPaletteGroup {
+            source,
+            palette,
+            name,
+        } => p.colors.transfer_group(&source, &palette, &name)?,
         Edit::SavePalette { name } => {
-            crate::palettes::save(&mut p.palettes, &name, &p.palette, &p.palette_groups)?
+            let copy = p.colors.current().clone();
+            p.colors.insert(copy, &name)?;
         }
-        Edit::UsePalette { name } => {
-            let pal = crate::palettes::lookup(&p.palettes, &name)?;
-            p.palette = pal.colors;
-            p.palette_groups = pal.groups;
-        }
-        Edit::SetPaletteGroup { original, name } => {
-            crate::palettes::group(p, original.as_deref(), &name)?
-        }
-        Edit::RemovePaletteGroup { name } => crate::palettes::remove_group(p, &name)?,
-        Edit::MovePaletteGroup { name, before } => {
-            crate::palettes::move_group(p, &name, before.as_deref())?
-        }
+        Edit::UsePalette { name } => p.colors.use_named(&name)?,
+        Edit::SetPaletteGroup { original, name } => p
+            .colors
+            .current_mut()
+            .set_group(original.as_deref(), &name)?,
+        Edit::RemovePaletteGroup { name } => p.colors.current_mut().remove_group(&name)?,
+        Edit::MovePaletteGroup { name, before } => p
+            .colors
+            .current_mut()
+            .move_group(&name, before.as_deref())?,
         Edit::MoveSwatch {
             color,
             group,
             before,
-        } => crate::palettes::move_swatch(p, &color, group.as_deref(), before.as_deref())?,
-        Edit::RemoveSwatch { color } => crate::palettes::remove_swatch(p, &color)?,
+        } => p
+            .colors
+            .current_mut()
+            .move_color(&color, group.as_deref(), before.as_deref())?,
+        Edit::RemoveSwatch { color } => p.colors.current_mut().remove_color(&color)?,
         Edit::SetFolder { id, parent, name } => crate::catalog::folder(p, id, parent, &name)?,
         Edit::RemoveFolder { id } => crate::catalog::dissolve(p, id)?,
         Edit::MoveSprite { folder, before } => {
@@ -357,16 +407,11 @@ pub fn apply_target(
         }
         Edit::SetPalette { colors } => {
             crate::palettes::validate_colors(&colors)?;
-            p.palette = colors;
-            p.palette_groups.clear();
+            let pal = p.colors.current_mut();
+            pal.colors = colors;
+            pal.groups.clear();
         }
-        Edit::AddSwatch { color } => {
-            rgb(&color)?;
-            let color = color.to_ascii_uppercase();
-            if !p.palette.iter().any(|c| c.eq_ignore_ascii_case(&color)) {
-                p.palette.push(color);
-            }
-        }
+        Edit::AddSwatch { color } => p.colors.current_mut().add(&color)?,
         Edit::AddCharacter {
             name,
             width,

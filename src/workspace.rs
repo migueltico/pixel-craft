@@ -139,6 +139,11 @@ pub enum RigMode {
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Workspace {
+    #[serde(default = "show_guides")]
+    pub pattern_guides: bool,
+    #[serde(default = "one")]
+    #[schemars(range(min = 0, max = 1))]
+    pub frame_number_origin: u8,
     #[serde(default)]
     pub pattern: crate::pattern::Pattern,
     #[serde(default)]
@@ -200,12 +205,20 @@ pub struct Workspace {
     pub playing: bool,
     pub preview_running: bool,
 }
+fn show_guides() -> bool {
+    true
+}
+fn one() -> u8 {
+    1
+}
 fn default_ik_links() -> usize {
     2
 }
 impl Default for Workspace {
     fn default() -> Self {
         Self {
+            pattern_guides: true,
+            frame_number_origin: 1,
             pattern: Default::default(),
             bindings: Default::default(),
             tool: Tool::Pencil,
@@ -265,6 +278,9 @@ impl Workspace {
         }
         let next: Self = serde_json::from_value(full).map_err(|e| e.to_string())?;
         next.pattern.validate()?;
+        if next.frame_number_origin > 1 {
+            return Err("La numeración empieza en 0 o en 1.".into());
+        }
         if next.pan.iter().any(|v| !v.is_finite()) {
             return Err("El desplazamiento del lienzo es inválido.".into());
         }

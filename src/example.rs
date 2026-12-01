@@ -75,9 +75,10 @@ pub fn project() -> Project {
         sprite.folder = Some(folder);
     }
     for (name, range) in [("Pelaje", 2..7), ("Vegetación", 24..28), ("Cielo", 28..32)] {
-        p.palette_groups.push(crate::palettes::Group {
+        let palette = p.colors.current_mut();
+        palette.groups.push(crate::palettes::Group {
             name: name.into(),
-            colors: p.palette[range].to_vec(),
+            colors: palette.colors[range].to_vec(),
         });
     }
     p

@@ -139,7 +139,16 @@ impl Editor {
                         );
                         if s.clip.is_some() {
                             ui.separator();
-                            txt(ui, &format!("Cuadro {}", s.frame + 1), mono(11.), AMBER);
+                            txt(
+                                ui,
+                                &format!(
+                                    "Cuadro {}",
+                                    s.frame
+                                        + usize::from(self.session.workspace.frame_number_origin)
+                                ),
+                                mono(11.),
+                                AMBER,
+                            );
                         }
                         ui.separator();
                         if let Some(mask) = &self.session.workspace.region {
@@ -173,7 +182,7 @@ impl Editor {
         let p = self.session.snapshot();
         let s = self.session.selection();
         SidePanel::left("biblioteca")
-            .default_width(218.)
+            .default_width(246.)
             .width_range(198. ..=320.)
             .frame(frame(PANEL, 13, 12))
             .show(ctx, |ui| {
@@ -183,7 +192,7 @@ impl Editor {
                 let h = self
                     .swatches
                     .height
-                    .unwrap_or((full.height() * 0.35).clamp(185., 340.))
+                    .unwrap_or((full.height() * 0.43).clamp(215., 430.))
                     .clamp(100., max);
                 let y = full.bottom() - h;
                 let top = Rect::from_min_max(full.min, pos2(full.right(), y - 5.));

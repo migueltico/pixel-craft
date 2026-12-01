@@ -146,7 +146,7 @@ Para comprobar la asignación, elegí el hueso mediante `set_workspace` con `{"t
 
 ## Biblioteca, paletas y lienzo en 0.5
 
-`project_info.context` incluye los nombres del proyecto, la ruta de carpetas, el sprite, la animación, la capa, el hueso y el extremo activos. `frame_number` es el número que se muestra en la interfaz y empieza en 1. El objeto `selection` mantiene los índices desde cero. `characters` conserva el catálogo ordenado de sprites.
+`project_info.context` incluye los nombres del proyecto y de la paleta activa, la ruta de carpetas, el sprite, la animación, la capa, el hueso y el extremo activos. `frame_number` es el número que se muestra en la interfaz y usa el origen elegido en la línea de tiempo, inicialmente 1. El objeto `selection` mantiene los índices desde cero. `characters` conserva el catálogo ordenado de sprites.
 
 - `new_project` recibe `sprite`, `width`, `height` y una `palette` opcional. También acepta el campo histórico `character`. `canvas_default` y `canvas_presets` exponen las medidas. `set_canvas_default` actualiza el tamaño propuesto para nuevos sprites. `import_png.folder` identifica el destino, con raíz por defecto.
 - `set_folder` crea una carpeta con `name` y `parent` opcional. Con `id` la renombra o cambia de padre. `remove_folder` promueve su contenido un nivel. `create_sprite` y `move_sprite` aceptan `folder`; `move_clip` recibe el índice de sprite de destino. En los movimientos, `before` indica el índice previo a la inserción y omitirlo envía el elemento al final.
@@ -160,3 +160,28 @@ Un trazo horizontal que cruza el borde de un tile de 16 × 16 y se refleja de ar
 ```json
 {"steps":[{"operation":{"type":"pattern_stroke","pattern":{"tile":"x","mirror":"y"},"tool":"pencil","size":1,"color":"#F78727","points":[[14,2],[17,2]]}}]}
 ```
+
+## Paletas con nombre y numeración de cuadros en 0.6
+
+En `project_info`, `palettes` contiene las paletas del proyecto en el orden de la biblioteca. `active_palette` y `context.palette` devuelven el nombre de la paleta activa. `palette` y `palette_groups` exponen sus muestras y categorías.
+
+| Operación de `apply_edits` | Propiedades y efecto |
+| --- | --- |
+| `create_palette` | `name` crea y activa una paleta vacía. El campo opcional `preset` copia una plantilla de `palette_presets`. |
+| `duplicate_palette` y `rename_palette` | `source` es el nombre actual y `name` el nuevo. Duplicar copia las categorías y sus muestras. |
+| `move_palette` y `remove_palette` | `name` identifica la paleta. En un movimiento, `before` es el nombre de la que quedará después. Omitirlo mueve la paleta al final. El proyecto conserva al menos una paleta. |
+| `transfer_swatch` | Mueve `color` desde `source` a `palette`. El campo opcional `group` indica la categoría de destino. |
+| `transfer_palette_group` | Mueve la categoría `name` desde `source` a `palette`, junto con todas sus muestras. Un conflicto de nombres o de pertenencia cancela el lote. |
+
+`use_palette` activa la paleta nombrada. Las ediciones posteriores se guardan en ella. Para apuntar a una paleta desde otro contexto, enviá `use_palette` y la edición en un mismo lote. Por ejemplo, este lote crea una paleta con una categoría y su primer color.
+
+```json
+{"steps":[
+  {"operation":{"type":"create_palette","name":"Huerto"}},
+  {"operation":{"type":"set_palette_group","name":"Frutos"}},
+  {"operation":{"type":"add_swatch","color":"#F27D35"}},
+  {"operation":{"type":"move_swatch","color":"#F27D35","group":"Frutos"}}
+]}
+```
+
+`set_workspace.pattern_guides` controla la visibilidad de las guías. `frame_number_origin` acepta 0 o 1. El número mostrado en `context.frame_number` sigue esta preferencia. En `move_frame`, `to` es siempre el índice final desde cero.

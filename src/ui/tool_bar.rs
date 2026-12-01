@@ -1,4 +1,3 @@
-use super::panels::icon;
 use super::*;
 
 impl Editor {
@@ -6,7 +5,7 @@ impl Editor {
         let project = self.session.snapshot();
         let selection = self.session.selection();
         let character = &project.characters[selection.character];
-        let compact = ctx.available_rect().width() < 900.;
+        let compact = ctx.available_rect().width() < 905.;
         let height = if compact { 86. } else { 64. };
         TopBottomPanel::top("documento activo")
             .exact_height(height)
@@ -24,7 +23,8 @@ impl Editor {
                         },
                     ),
                 );
-                let view_width = if head.width() < 440. { 152. } else { 223. };
+                let small = head.width() < 440.;
+                let view_width = if small { 180. } else { 300. };
                 let views =
                     Rect::from_min_max(pos2(head.right() - view_width, head.top()), head.max);
                 let title_width = if compact {
@@ -64,7 +64,10 @@ impl Editor {
                 }
                 path.extend([character.name.clone(), clip.to_owned()]);
                 if selection.clip.is_some() {
-                    path.push(format!("Cuadro {}", selection.frame + 1));
+                    path.push(format!(
+                        "Cuadro {}",
+                        selection.frame + usize::from(self.session.workspace.frame_number_origin)
+                    ));
                 }
                 path.push(character.layers[selection.layer].name.clone());
                 let path = path.join(" / ");
@@ -78,7 +81,7 @@ impl Editor {
                         .layout(Layout::right_to_left(Align::Center)),
                 );
                 view.spacing_mut().item_spacing.x = 1.;
-                self.view_options(&mut view, view_width < 180.);
+                self.pattern_controls(&mut view, small, character);
                 let strip = if compact {
                     let y = head.bottom();
                     ui.painter().line_segment(
@@ -125,127 +128,6 @@ impl Editor {
                         ui.horizontal(|ui| self.tool_options(ui, character, selection, usable));
                     });
             });
-    }
-    fn view_options(&mut self, ui: &mut Ui, compact: bool) {
-        if icon(ui, Icon::Plus, "Acercar", false).clicked() {
-            self.zoom(1);
-        }
-        if button(
-            ui,
-            None,
-            &format!("{}×", self.board.zoom.max(1)),
-            "Ajustar lienzo",
-            Tone::Quiet,
-        )
-        .clicked()
-        {
-            self.fit_canvas();
-        }
-        if icon(ui, Icon::Minus, "Alejar", false).clicked() {
-            self.zoom(-1);
-        }
-        ui.menu_button("Lienzo", |ui| self.pattern_menu(ui, compact))
-            .response
-            .on_hover_text("Mosaico, simetría y centro del dibujo.");
-        if !compact {
-            if icon(
-                ui,
-                Icon::Layers,
-                "Piel de cebolla (O). Comparar los cuadros vecinos.",
-                self.session.workspace.onion,
-            )
-            .clicked()
-            {
-                self.session.workspace.onion ^= true;
-            }
-            if icon(
-                ui,
-                Icon::Grid,
-                "Cuadrícula (G). Mostrar el límite de cada píxel.",
-                self.session.workspace.grid,
-            )
-            .clicked()
-            {
-                self.session.workspace.grid ^= true;
-            }
-        }
-    }
-    fn pattern_menu(&mut self, ui: &mut Ui, compact: bool) {
-        use crate::pattern::Axes;
-        let s = self.session.selection();
-        let c = &self.session.project().characters[s.character];
-        let (w, h) = (c.width, c.height);
-        let pattern = &mut self.session.workspace.pattern;
-        for (label, axes) in [
-            ("Mosaico", &mut pattern.tile),
-            ("Espejo", &mut pattern.mirror),
-        ] {
-            ui.strong(label);
-            ui.horizontal(|ui| {
-                for (value, name) in [
-                    (Axes::Off, "Ninguno"),
-                    (Axes::X, "X"),
-                    (Axes::Y, "Y"),
-                    (Axes::Both, "X e Y"),
-                ] {
-                    ui.selectable_value(axes, value, name)
-                        .on_hover_text(match (label, value) {
-                            ("Mosaico", Axes::X) => "Repetir a izquierda y derecha.",
-                            ("Mosaico", Axes::Y) => "Repetir arriba y abajo.",
-                            ("Mosaico", Axes::Both) => "Pintar en nueve copias de un mismo tile.",
-                            ("Espejo", Axes::X) => "Reflejar de izquierda a derecha.",
-                            ("Espejo", Axes::Y) => "Reflejar de arriba abajo.",
-                            ("Espejo", Axes::Both) => "Reflejar en los dos ejes.",
-                            _ => "Desactivar.",
-                        });
-                }
-            });
-            ui.separator();
-        }
-        ui.strong("Simetría radial");
-        ui.horizontal(|ui| {
-            for n in [1, 2, 4, 8] {
-                ui.selectable_value(&mut pattern.radial, n, format!("{n}×"));
-            }
-        });
-        if pattern.mirror != Axes::Off || pattern.radial > 1 {
-            ui.horizontal(|ui| {
-                ui.label("Centro");
-                let [x, y] = pattern.center2(w, h);
-                let (mut x, mut y) = (x as f32 / 2., y as f32 / 2.);
-                let a = ui.add(
-                    DragValue::new(&mut x)
-                        .prefix("X ")
-                        .range(0.0..=(w - 1) as f32)
-                        .speed(0.5),
-                );
-                let b = ui.add(
-                    DragValue::new(&mut y)
-                        .prefix("Y ")
-                        .range(0.0..=(h - 1) as f32)
-                        .speed(0.5),
-                );
-                if a.changed() || b.changed() {
-                    pattern.center = Some([(x * 2.).round() as i32, (y * 2.).round() as i32]);
-                }
-                if ui.small_button("Centrar").clicked() {
-                    pattern.center = None;
-                }
-            });
-        }
-        ui.separator();
-        if ui.button("Ajustar a la ventana").clicked() {
-            self.fit_canvas();
-            ui.close_menu();
-        }
-        if compact {
-            ui.checkbox(&mut self.session.workspace.grid, "Cuadrícula");
-            ui.checkbox(&mut self.session.workspace.onion, "Piel de cebolla");
-        }
-    }
-    fn fit_canvas(&mut self) {
-        self.session.workspace.zoom = 0;
-        self.session.workspace.pan = [0., 0.];
     }
     fn tool_options(&mut self, ui: &mut Ui, c: &Character, s: Selection, width: f32) {
         let tool = self.session.workspace.tool;
@@ -328,10 +210,10 @@ impl Editor {
             Tool::Hand => {
                 if ui
                     .button("Centrar lienzo")
-                    .on_hover_text("Centrar el sprite y ajustar el zoom a la ventana.")
+                    .on_hover_text("Centrar el sprite al nivel de zoom actual.")
                     .clicked()
                 {
-                    self.fit_canvas();
+                    self.session.workspace.pan = [0., 0.];
                 }
             }
             Tool::Fill | Tool::Picker => {

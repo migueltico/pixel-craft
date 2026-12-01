@@ -10,6 +10,12 @@
 
 ![Pixel Craft con el zorro Lumbre en el lienzo, los sprites a la izquierda y la caminata en la línea de tiempo](docs/editor.png)
 
+## Dos sprites para probar el editor
+
+![El astrolabio de bronce junto al estampado de naranjas y flores de azahar](docs/gabinete-solar.png)
+
+**Gabinete solar** incluye un astrolabio de 64 × 64 px con la carátula, la rosa solar y el ópalo en capas independientes. La baldosa **Azahar**, de 48 × 48 px, lleva una rama y una flor que continúan al otro lado del borde. Abrí el archivo desde **Archivo → Abrir proyecto**. [Descargar el proyecto editable](https://github.com/migueltico/pixel-craft/releases/download/v0.6.0/gabinete-solar.pixelcraft)
+
 ## Probá la caminata de Lumbre
 
 <img align="right" src="docs/caminata.png" width="144" height="144" alt="Lumbre camina en un bucle de cuatro cuadros">
@@ -23,7 +29,7 @@
 
 En **Biblioteca**, el **+** del proyecto o de una carpeta crea ahí un sprite, importa un PNG o añade una subcarpeta. El **+** de un sprite crea una animación a partir de su **Pose base**. También podés usar el clic derecho sobre la fila. Cada diálogo muestra su destino. Por ejemplo, **Mi granja / Cultivos / Tomate** al crear una animación para Tomate.
 
-El encabezado del lienzo muestra el sprite y su pose o animación. Abajo figuran la capa activa y el número de cuadro. Arrastrá sprites entre carpetas, animaciones entre filas y capas por su nombre en el inspector o en la línea de tiempo.
+El encabezado del lienzo muestra el sprite y su pose o animación. Abajo figuran la capa activa y el número de cuadro. Arrastrá sprites entre carpetas, animaciones entre filas y capas por su nombre en el inspector o en la línea de tiempo. Mientras arrastrás, el nombre acompaña al puntero. Un contorno señala dónde se puede depositar el elemento y una línea marca su posición al reordenar.
 
 La barra sobre el lienzo cambia con la herramienta. Con el **selector mágico (W)** elegí **Lazo mágico** y **Sumar** o **Restar** antes de rodear los píxeles. En ventanas estrechas, la forma se elige en el desplegable de la misma barra. **Opciones** reúne las acciones sobre la selección.
 
@@ -43,11 +49,25 @@ El **Inspector** tiene vistas de **Capas**, **Animación**, **Cebolla** y **Hues
 
 - **Trazo y formas.** Activá **Píxel perfecto** con el lápiz o la goma de 1 px. Usá **L**, **R** y **U** para líneas, rectángulos y elipses.
 - **Selección y movimiento.** **M** delimita una región. **V** desplaza sus píxeles o el dibujo de la capa si trabajás sin selección.
-- **Color.** El clic izquierdo sobre una muestra elige el color principal y el derecho elige el secundario. **X** los intercambia. **D** crea un degradado con niveles y tramado ajustables. El **+** de **Paleta** añade muestras y categorías. Arrastrá los colores a **Cielo**, **Césped** o las categorías que creés. El banco del proyecto guarda hasta 256 colores por paleta. El divisor sobre la paleta ajusta su altura.
+- Con clic izquierdo sobre una muestra elegís el color principal y con el derecho, el secundario. **X** los intercambia. **D** crea un degradado con niveles y tramado ajustables.
 
-## Dibujar tiles y simetrías
+## Paletas del proyecto
 
-En **Lienzo → Mosaico** elegí **X**, **Y** o **X e Y**. Podés pintar o seleccionar sobre las copias vecinas y atravesar la costura en un solo gesto. El marco naranja delimita el tile que se guarda y exporta. **Espejo** refleja el trazo y **Simetría radial** lo repite en 2, 4 u 8 sectores. Podés desplazar el centro en pasos de medio píxel.
+En **Paletas → Nueva paleta**, poné un nombre y elegí si empieza vacía o con una de las siete plantillas. Cada paleta tiene un **+** junto a su nombre para añadirle colores y categorías. El menú **···** permite renombrarla, duplicarla o eliminarla.
+
+Para pasar **Hojas** de **Huerto** a **Cielos**, arrastrá la categoría sobre el nombre de la paleta de destino. Sus cinco muestras van juntas. También podés mover un único color, cambiar el orden de las categorías y ajustar la altura del panel con el divisor superior.
+
+<img src="docs/organizar-paletas.gif" width="475" alt="La categoría Hojas y sus cinco verdes se arrastran desde Huerto hasta Cielos. Al soltar se abre Cielos con las muestras y su propio menú de añadir.">
+
+## Dibujar con simetría y mosaico
+
+**Radial**, **Espejo** y **Mosaico** están en la cabecera del lienzo. El modo activo se resalta en naranja. **Radial** repite el trazo en 2, 4 u 8 sectores. Podés ajustar el centro en pasos de medio píxel y mostrar sus guías. **Espejo** refleja el trazo de forma horizontal, vertical o en ambos ejes.
+
+<img src="docs/simetria-radial.gif" width="505" alt="Las líneas de una punta del astrolabio se repiten en ocho direcciones y forman una rosa de bronce con un ópalo central.">
+
+En **Mosaico → Ambos ejes**, pintá sobre cualquiera de las nueve copias. Un trazo puede cruzar la costura. El marco naranja delimita la baldosa que se exporta. **Ajustar** está en la esquina inferior derecha del lienzo, junto al zoom, y vuelve a centrar el dibujo.
+
+<img src="docs/mosaico-azahar.gif" width="560" alt="La baldosa de azahar pasa de una sola vista a una tira horizontal y a un mosaico editable de nueve copias.">
 
 Al crear un proyecto elegí el tamaño inicial y la paleta. Hay lienzos cuadrados de 8, 16, 24, 32, 48, 64, 96 y 128 px. También podés escribir un ancho y un alto distintos. Los sprites nuevos parten del tamaño de ese proyecto. Para cambiarlo, abrí el menú de la raíz y elegí **Tamaño para sprites nuevos**.
 
@@ -92,6 +112,10 @@ En **Posar**, **Giro (FK)** rota un hueso y sus descendientes. **Objetivo (IK)**
 ![Lumbre en modo Posar con el control de objetivo IK](docs/esqueleto-ik.png)
 
 ## Animación y capas
+
+Arrastrá una miniatura hacia la mitad izquierda o derecha de otra para insertarla antes o después. La línea naranja ocupa toda la pista y el rótulo flotante indica el puesto final. Podés cancelar con **Esc** o soltando fuera de la línea de tiempo. El menú del contador **Cuadro** permite empezar a numerar desde 0 o desde 1.
+
+![Una miniatura de Lumbre se mueve del primer al cuarto puesto. El indicador avanza entre los cuadros y al soltar queda seleccionado el cuadro movido.](docs/mover-cuadros.gif)
 
 | Para | En el editor |
 | --- | --- |

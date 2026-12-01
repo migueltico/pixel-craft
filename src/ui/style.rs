@@ -154,7 +154,11 @@ pub fn button(ui: &mut Ui, icon: Option<Icon>, label: &str, tip: &str, tone: Ton
         );
     }
     accessible(&r, if tip.is_empty() { label } else { tip });
-    r.on_hover_text(tip)
+    if label == tip || tip.is_empty() {
+        r
+    } else {
+        r.on_hover_text(tip)
+    }
 }
 pub fn row(ui: &mut Ui, height: f32, selected: bool, name: &str) -> (Rect, Response) {
     let (rect, r) =

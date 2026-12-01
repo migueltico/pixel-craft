@@ -80,6 +80,7 @@ impl Editor {
             }
             return;
         };
+        let origin = usize::from(self.session.workspace.frame_number_origin);
         object_title(ui, &clip.name, "Animación activa");
         txt(ui, "Duración total", body(12.), MUTED);
         txt(
@@ -110,7 +111,7 @@ impl Editor {
         ui.add_space(7.);
         ui.separator();
         ui.add_space(4.);
-        line_title(ui, &format!("Cuadro {:02}", s.frame + 1));
+        line_title(ui, &format!("Cuadro {:02}", s.frame + origin));
         ui.horizontal(|ui| {
             ui.label("Entrada");
             txt(
@@ -181,7 +182,7 @@ impl Editor {
                         ui.selectable_value(
                             &mut selected,
                             Some(t.name.clone()),
-                            format!("{} · {}–{}", t.name, t.from + 1, t.to + 1),
+                            format!("{} · {}–{}", t.name, t.from + origin, t.to + origin),
                         );
                     }
                 })

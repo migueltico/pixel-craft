@@ -41,6 +41,9 @@ pub(super) enum Kind {
     Effects,
     Tag,
     Palette,
+    DuplicatePalette,
+    RenamePalette,
+    RemovePalette,
     Color,
     Export,
     Rate,
@@ -59,7 +62,10 @@ impl Kind {
             Self::RenameGroup => "Renombrar categoría",
             Self::Effects => "Efectos de capa",
             Self::Tag => "Etiqueta de animación",
-            Self::Palette => "Guardar paleta propia",
+            Self::Palette => "Nueva paleta",
+            Self::DuplicatePalette => "Duplicar paleta",
+            Self::RenamePalette => "Renombrar paleta",
+            Self::RemovePalette => "Eliminar paleta",
             Self::New => "Nuevo proyecto",
             Self::Character => "Crear sprite",
             Self::Clip => "Crear animación",
@@ -90,8 +96,12 @@ impl Form {
         match self.kind {
             New | Keys | Connect => return None,
             RenameProject | Replace | CanvasDefault => {}
-            Color | Group | RenameGroup | Palette => {
-                parts.push("Paleta".into());
+            Palette | Color | Group | RenameGroup | DuplicatePalette | RenamePalette
+            | RemovePalette => {
+                parts.push("Paletas".into());
+                if self.kind != Palette {
+                    parts.push(self.owner.clone());
+                }
                 if matches!(self.kind, Color | RenameGroup)
                     && let Some(g) = &self.group
                 {
@@ -119,7 +129,7 @@ impl Form {
                     if self.kind == RemoveFrame
                         || self.kind == Export && matches!(self.scope, Scope::Frame)
                     {
-                        parts.push(format!("Cuadro {}", self.target.frame + 1));
+                        parts.push(format!("Cuadro {}", self.target.frame + self.origin));
                     }
                     if matches!(self.kind, Effects | RemoveLayer | RenameLayer) {
                         parts.push(c.layers[self.target.layer].name.clone());
@@ -313,6 +323,9 @@ pub(super) struct Form {
     revision: u64,
     folder: Option<u32>,
     group: Option<String>,
+    owner: String,
+    scoped_color: bool,
+    origin: usize,
     palette: String,
     name: String,
     character: String,
@@ -359,12 +372,22 @@ impl Editor {
             }
         }
     }
-    pub(super) fn begin_group(&mut self, kind: Kind, group: Option<String>) {
+    pub(super) fn begin_palette(&mut self, kind: Kind, owner: &str, group: Option<&str>) {
         self.begin(kind);
-        if let Some(f) = self.form.as_mut() {
-            f.group = group.clone();
-            if kind == Kind::RenameGroup {
-                f.name = group.unwrap_or_default();
+        if let Some(f) = &mut self.form {
+            f.owner = owner.into();
+            f.group = group.map(str::to_owned);
+            f.scoped_color = kind == Kind::Color;
+            match kind {
+                Kind::RenameGroup => f.name = group.unwrap_or_default().into(),
+                Kind::RenamePalette | Kind::RemovePalette => f.name = owner.into(),
+                Kind::DuplicatePalette => {
+                    f.name = crate::palettes::available_name(
+                        &format!("Copia de {owner}"),
+                        &self.session.project().colors.palettes,
+                    )
+                }
+                _ => {}
             }
         }
     }
@@ -373,11 +396,12 @@ impl Editor {
         let s = self.session.selection();
         let c = &p.characters[s.character];
         let clip = s.clip.map(|i| &c.clips[i]);
+        let origin = usize::from(self.session.workspace.frame_number_origin);
         let name = match kind {
             Kind::Folder => "Nueva carpeta".into(),
             Kind::Group => "Nueva categoría".into(),
             Kind::Tag => format!("Etiqueta {}", clip.map_or(0, |c| c.tags.len()) + 1),
-            Kind::Palette => format!("Mi paleta {}", p.palettes.len() + 1),
+            Kind::Palette => crate::palettes::available_name("Mi paleta", &p.colors.palettes),
             Kind::New => "Mi proyecto".into(),
             Kind::Character => format!("Sprite {}", p.characters.len() + 1),
             Kind::Clip => {
@@ -396,7 +420,7 @@ impl Editor {
             Kind::RenameClip | Kind::RemoveClip => clip.map(|a| a.name.clone()).unwrap_or_default(),
             Kind::CopyClip => format!("{} copia", clip.map(|a| a.name.as_str()).unwrap_or("")),
             Kind::RenameLayer | Kind::RemoveLayer => c.layers[s.layer].name.clone(),
-            Kind::RemoveFrame => format!("cuadro {}", s.frame + 1),
+            Kind::RemoveFrame => format!("cuadro {}", s.frame + origin),
             Kind::Color => self.session.workspace.color.clone(),
             _ => String::new(),
         };
@@ -412,15 +436,22 @@ impl Editor {
                 .swatches
                 .active
                 .clone()
-                .filter(|n| p.palette_groups.iter().any(|g| &g.name == n)),
-            palette: "Bosque de Ámbar".into(),
+                .filter(|n| p.colors.current().groups.iter().any(|g| &g.name == n)),
+            owner: p.colors.current().name.clone(),
+            scoped_color: false,
+            origin,
+            palette: if kind == Kind::Palette {
+                String::new()
+            } else {
+                crate::palettes::PRESETS[0].0.into()
+            },
             name,
             character: "Sprite 1".into(),
             w: if kind == Kind::New { 32 } else { w },
             h: if kind == Kind::New { 32 } else { h },
             tag_original: None,
-            tag_from: s.frame + 1,
-            tag_to: clip.map_or(1, |a| a.frames.len()),
+            tag_from: s.frame + origin,
+            tag_to: clip.map_or(origin, |a| a.frames.len() - 1 + origin),
             tag_color: "#FF822A".into(),
             effects: c.layers[s.layer].effects,
             effects_preview: None,
@@ -457,8 +488,8 @@ impl Editor {
         if let Some(f) = &mut self.form {
             f.tag_original = Some(tag.name.clone());
             f.name = tag.name.clone();
-            f.tag_from = tag.from + 1;
-            f.tag_to = tag.to + 1;
+            f.tag_from = tag.from + f.origin;
+            f.tag_to = tag.to + f.origin;
             f.tag_color = tag.color.clone();
         }
     }
@@ -492,7 +523,7 @@ impl Editor {
             }
             Intent::New(name, character, w, h, palette) => {
                 let mut p = Project::new(&name, Character::new(&character, w, h)?)?;
-                p.palette = crate::palettes::lookup(&[], &palette)?.colors;
+                p.colors.palettes[0] = crate::palettes::preset(&palette)?;
                 self.session.replace(p, Selection::default(), None, true)?;
             }
         }
@@ -614,16 +645,28 @@ impl Editor {
                 width: f.w,
                 height: f.h,
             },
-            Kind::Palette => Edit::SavePalette {
+            Kind::Palette => Edit::CreatePalette {
                 name: f.name.clone(),
+                preset: (!f.palette.is_empty()).then(|| f.palette.clone()),
+            },
+            Kind::DuplicatePalette => Edit::DuplicatePalette {
+                source: f.owner.clone(),
+                name: f.name.clone(),
+            },
+            Kind::RenamePalette => Edit::RenamePalette {
+                source: f.owner.clone(),
+                name: f.name.clone(),
+            },
+            Kind::RemovePalette => Edit::RemovePalette {
+                name: f.owner.clone(),
             },
             Kind::Effects => Edit::SetEffects { effects: f.effects },
             Kind::Tag => Edit::SetTag {
                 original: f.tag_original.clone(),
                 tag: Tag {
                     name: f.name.clone(),
-                    from: f.tag_from - 1,
-                    to: f.tag_to - 1,
+                    from: f.tag_from - f.origin,
+                    to: f.tag_to - f.origin,
                     color: f.tag_color.clone(),
                 },
             },
@@ -695,15 +738,11 @@ impl Editor {
                             before: None,
                         });
                     }
-                    self.session.batch(
-                        ops.into_iter()
-                            .map(|operation| crate::edit::Step {
-                                selection: Some(s),
-                                bone: None,
-                                operation,
-                            })
-                            .collect(),
-                    )?;
+                    self.palette_batch(&f.owner, ops)?;
+                }
+                if f.add_color {
+                    self.swatches.reveal(f.owner.clone());
+                    self.swatches.active = f.group.clone();
                 }
                 self.session.workspace.color = f.name.to_ascii_uppercase();
                 self.after_edit();
@@ -736,7 +775,28 @@ impl Editor {
             }
             Kind::Replace => return Ok(()),
         };
-        self.session.edit(s, op)?;
+        if matches!(f.kind, Kind::Group | Kind::RenameGroup) {
+            self.palette_batch(&f.owner, vec![op])?;
+        } else {
+            self.session.edit(s, op)?;
+        }
+        if matches!(
+            f.kind,
+            Kind::Palette
+                | Kind::RenamePalette
+                | Kind::DuplicatePalette
+                | Kind::RemovePalette
+                | Kind::Group
+                | Kind::RenameGroup
+        ) {
+            self.swatches
+                .reveal(self.session.project().colors.current().name.clone());
+            self.after_edit();
+            if matches!(f.kind, Kind::Group | Kind::RenameGroup) {
+                self.swatches.active = Some(f.name.trim().into());
+            }
+            return Ok(());
+        }
         if f.kind == Kind::Folder
             && let Some(id) = self
                 .session
@@ -748,9 +808,6 @@ impl Editor {
         {
             self.reveal_folder(Some(id));
             self.library_state.focus = Some(Some(id));
-        }
-        if matches!(f.kind, Kind::Group | Kind::RenameGroup) {
-            self.swatches.active = Some(f.name.trim().into());
         }
         if f.kind == Kind::Character {
             self.library_state.focus = None;
@@ -790,12 +847,12 @@ impl Editor {
             .stroke(Stroke::new(1.0_f32, EDGE));
         let modal = Modal::new(Id::new("dialogo-pixel")).frame(panel).show(ctx, |ui| {
             ui.set_width(if f.kind == Kind::Keys { 440. } else { 348. });
-            txt(ui, f.kind.title(), bold(21.), TEXT);
+            txt(ui, if f.scoped_color {"Añadir color"} else {f.kind.title()}, bold(21.), TEXT);
             if let Some(dest)=f.destination(self.session.project()){ui.add(Label::new(RichText::new(dest).font(body(13.)).color(AMBER)).wrap());}
             ui.add_space(8.);
             if matches!(f.kind, Kind::New | Kind::Character | Kind::Clip | Kind::Layer
                     | Kind::Folder | Kind::RenameFolder | Kind::Group | Kind::RenameGroup | Kind::RenameProject | Kind::RenameCharacter | Kind::CopyCharacter
-                    | Kind::RenameClip | Kind::CopyClip | Kind::RenameLayer | Kind::Tag | Kind::Palette) {
+                    | Kind::RenameClip | Kind::CopyClip | Kind::RenameLayer | Kind::Tag | Kind::Palette | Kind::DuplicatePalette | Kind::RenamePalette) {
                 let label = if f.kind == Kind::New { "Proyecto" } else { "Nombre" };
                 txt(ui, label, body(12.), MUTED);
                 let name = ui.add(TextEdit::singleline(&mut f.name).desired_width(f32::INFINITY).char_limit(64));
@@ -820,6 +877,10 @@ impl Editor {
                 });
             }
             match f.kind {
+                Kind::Palette=>{ComboBox::from_label("Colores iniciales").selected_text(if f.palette.is_empty(){"Vacía"}else{&f.palette}).show_ui(ui,|ui|{
+                    ui.selectable_value(&mut f.palette,String::new(),"Vacía");
+                    for &(n,colors) in crate::palettes::PRESETS{ui.selectable_value(&mut f.palette,n.into(),format!("{n} · {}",colors.len()));}
+                });}
                 Kind::New=>{ComboBox::from_label("Paleta inicial").selected_text(&f.palette).show_ui(ui,|ui|{for &(n,_) in crate::palettes::PRESETS{ui.selectable_value(&mut f.palette,n.to_owned(),n);}});}
                 Kind::RemoveFolder=>{ui.label(format!("Los sprites y subcarpetas de «{}» pasarán a la carpeta superior.",f.name));}
                 Kind::Clip | Kind::Rate => f.timing_controls(ui),
@@ -827,8 +888,8 @@ impl Editor {
                     let s=f.target;
                     let length=s.clip.map_or(1,|i|self.session.project().characters[s.character].clips[i].frames.len());
                     ui.horizontal(|ui|{
-                        ui.label("Desde");ui.add(DragValue::new(&mut f.tag_from).range(1..=length));
-                        ui.label("Hasta");ui.add(DragValue::new(&mut f.tag_to).range(1..=length));
+                        ui.label("Desde");ui.add(DragValue::new(&mut f.tag_from).range(f.origin..=length-1+f.origin));
+                        ui.label("Hasta");ui.add(DragValue::new(&mut f.tag_to).range(f.origin..=length-1+f.origin));
                         edit_color(ui,&mut f.tag_color,"Color de la etiqueta en la línea de tiempo.");
                     });
                 }
@@ -862,9 +923,9 @@ impl Editor {
                         }
                         ui.add(TextEdit::singleline(&mut f.name).char_limit(7).desired_width(104.));
                     });
-                    ui.checkbox(&mut f.add_color, "Añadir a la paleta del proyecto");
-                    if f.add_color&&!self.session.project().palette_groups.is_empty(){ComboBox::from_label("Categoría").selected_text(f.group.as_deref().unwrap_or("Sin categoría")).show_ui(ui,|ui|{
-                        ui.selectable_value(&mut f.group,None,"Sin categoría");for g in &self.session.project().palette_groups{ui.selectable_value(&mut f.group,Some(g.name.clone()),&g.name);}
+                    if !f.scoped_color {ui.checkbox(&mut f.add_color, format!("Añadir a «{}»",f.owner));}
+                    if let Some(bank)=self.session.project().colors.palettes.iter().find(|p|p.name==f.owner) && f.add_color && !bank.groups.is_empty(){ComboBox::from_label("Categoría").selected_text(f.group.as_deref().unwrap_or("Sin categoría")).show_ui(ui,|ui|{
+                        ui.selectable_value(&mut f.group,None,"Sin categoría");for g in &bank.groups{ui.selectable_value(&mut f.group,Some(g.name.clone()),&g.name);}
                     });}
                 }
                 Kind::Export => {
@@ -889,7 +950,7 @@ impl Editor {
                 Kind::Replace => {
                     ui.label(format!("{} tiene cambios pendientes.", self.session.project().name));
                 }
-                Kind::RemoveCharacter | Kind::RemoveClip | Kind::RemoveLayer | Kind::RemoveFrame => {
+                Kind::RemovePalette | Kind::RemoveCharacter | Kind::RemoveClip | Kind::RemoveLayer | Kind::RemoveFrame => {
                     ui.label(format!("Se eliminará «{}». Podés recuperar el cambio con Deshacer.", f.name));
                 }
                 _ => {}
@@ -903,6 +964,11 @@ impl Editor {
                     Kind::Export => "Elegir carpeta",
                     Kind::Connect => "Copiar configuración",
                     Kind::Replace => "Guardar",
+                    Kind::Palette => "Crear paleta",
+                    Kind::Color if f.scoped_color => "Añadir color",
+                    Kind::Group => "Crear categoría",
+                    Kind::DuplicatePalette => "Duplicar",
+                    Kind::RemovePalette => "Eliminar paleta",
                     Kind::New => "Crear proyecto",
                     Kind::Character => "Crear sprite",
                     Kind::Clip => "Crear animación",

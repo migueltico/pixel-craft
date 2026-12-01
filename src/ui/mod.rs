@@ -17,6 +17,7 @@ mod style;
 mod swatches;
 mod timeline;
 mod tool_bar;
+mod view_controls;
 use super::{agent, edit::Edit, mcp, pixels, project::*, session::Session, workspace::*};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use eframe::egui::*;
@@ -109,7 +110,7 @@ pub struct Editor {
     preview_elapsed: f64,
     last_time: f64,
     timeline_zoom: f32,
-    dragged_frame: Option<usize>,
+    dragged_frame: Option<timeline::FrameDrag>,
     captures: Vec<(Instant, Sender<Result<Value>>)>,
 }
 impl Editor {
@@ -221,6 +222,7 @@ impl Editor {
         self.select(s);
     }
     fn toggle_play(&mut self) {
+        self.dragged_frame = None;
         let s = self.session.selection();
         if s.clip.is_some_and(|i| {
             self.session.project().characters[s.character].clips[i]
@@ -358,6 +360,12 @@ impl Editor {
         }
     }
     fn keys(&mut self, ctx: &Context) {
+        if self.dragged_frame.is_some()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.dragged_frame = None;
+            return;
+        }
         if self.form.is_some() || self.bones.split.is_some() || ctx.wants_keyboard_input() {
             return;
         }
@@ -528,6 +536,7 @@ impl eframe::App for Editor {
             .show(ctx, |ui| self.canvas(ui));
         self.dialog(ctx);
         self.bone_dialog(ctx);
+        drag::feedback(ctx, self.session.project(), self.session.revision());
         if let Some((msg, created)) = &self.notice {
             if created.elapsed() < Duration::from_secs(6) {
                 Area::new(Id::new("estado transitorio"))

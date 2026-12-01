@@ -267,7 +267,7 @@ fn agent_controls_layer_effects_palettes_tags_and_precise_exposures() {
     let file = dir.path().join("taller.pixelcraft");
     agent.call("save_project", json!({"path":file}));
     agent.call("open_project", json!({"path":file}));
-    assert_eq!(agent.data("project_info", json!({}))["version"], 4);
+    assert_eq!(agent.data("project_info", json!({}))["version"], 5);
 }
 
 #[test]
@@ -825,4 +825,52 @@ fn folders_palette_groups_and_rigged_clips_survive_move_undo_and_reopen() {
     assert_eq!(project["palette_groups"][0]["colors"], json!([swatch]));
     assert_eq!(project["characters"][0]["folder"], 2);
     assert_eq!(project["characters"][1]["clips"][0]["frame_count"], 2);
+}
+#[test]
+fn named_palettes_move_whole_groups_and_preserve_the_active_bank_across_save() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut api = Client::start(tmp.path(), false);
+    api.call(
+        "new_project",
+        json!({"name":"Jardín","sprite":"Hoja","width":16,"height":16,"discard_unsaved":true}),
+    );
+    api.call("apply_edits",json!({"steps":[
+        {"operation":{"type":"create_palette","name":"Exterior"}},
+        {"operation":{"type":"add_swatch","color":"#456712"}},
+        {"operation":{"type":"set_palette_group","name":"Césped"}},
+        {"operation":{"type":"move_swatch","color":"#456712","group":"Césped"}},
+        {"operation":{"type":"duplicate_palette","source":"Exterior","name":"Variación"}},
+        {"operation":{"type":"create_palette","name":"Cielo","preset":"Brasa"}},
+        {"operation":{"type":"transfer_palette_group","source":"Exterior","palette":"Cielo","name":"Césped"}}
+    ]}));
+    let project = api.data("project_info", json!({}));
+    assert_eq!(project["active_palette"], "Cielo");
+    assert!(project["palette_groups"][0]["colors"] == json!(["#456712"]));
+    let rejected=api.raw("apply_edits",json!({"steps":[{"operation":{"type":"rename_palette","source":"Exterior","name":"Noche"}},{"operation":{"type":"transfer_palette_group","source":"Variación","palette":"Cielo","name":"Césped"}}]}));
+    assert_eq!(rejected["isError"], true);
+    assert_eq!(
+        api.data("project_info", json!({}))["palettes"],
+        project["palettes"]
+    );
+    api.call("apply_edits",json!({"steps":[
+        {"operation":{"type":"transfer_swatch","source":"Cielo","palette":"Exterior","color":"#456712"}},
+        {"operation":{"type":"rename_palette","source":"Exterior","name":"Noche"}},
+        {"operation":{"type":"move_palette","name":"Noche","before":"Variación"}},
+        {"operation":{"type":"remove_palette","name":"Variación"}}
+    ]}));
+    let file = tmp.path().join("colores.pixelcraft");
+    api.call("save_project", json!({"path":file}));
+    api.call("open_project", json!({"path":file}));
+    let reopened = api.data("project_info", json!({}));
+    assert_eq!(reopened["context"]["palette"], "Noche");
+    assert_eq!(reopened["palette"], json!(["#456712"]));
+    api.call("set_workspace", json!({"frame_number_origin":0}));
+    assert_eq!(
+        api.data("project_info", json!({}))["context"]["frame_number"],
+        0
+    );
+    assert_eq!(
+        api.raw("set_workspace", json!({"frame_number_origin":2}))["isError"],
+        true
+    );
 }

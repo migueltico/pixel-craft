@@ -218,8 +218,8 @@ fn detail(s: &Session) -> Value {
         .iter()
         .map(|f| f.name.clone())
         .collect::<Vec<_>>();
-    let context = json!({"project":p.name,"folders":folder_path,"sprite":c.name,"animation":target.clip.map(|i|&c.clips[i].name),"base_pose":target.clip.is_none(),"frame_number":target.frame+1,"layer":c.layers[target.layer].name,"bone":s.workspace.active_bone,"joint":s.workspace.active_joint});
-    json!({"context":context,"active_binding":active_binding,"name":p.name,"version":p.version,"folders":p.folders,"canvas_default":p.sprite_size(),"canvas_presets":CANVAS_PRESETS,"palette":p.palette,"palette_groups":p.palette_groups,"palettes":p.palettes,"palette_presets":crate::palettes::PRESETS.iter().map(|v|v.0).collect::<Vec<_>>(),"characters":characters,"file":s.file,"dirty":s.dirty(),"selection":s.selection(),"revision":s.revision(),"can_undo":s.can_undo(),"can_redo":s.can_redo(),"workspace":s.workspace})
+    let context = json!({"project":p.name,"palette":p.colors.current().name,"folders":folder_path,"sprite":c.name,"animation":target.clip.map(|i|&c.clips[i].name),"base_pose":target.clip.is_none(),"frame_number":target.frame+usize::from(s.workspace.frame_number_origin),"layer":c.layers[target.layer].name,"bone":s.workspace.active_bone,"joint":s.workspace.active_joint});
+    json!({"context":context,"active_binding":active_binding,"name":p.name,"version":p.version,"folders":p.folders,"canvas_default":p.sprite_size(),"canvas_presets":CANVAS_PRESETS,"active_palette":p.colors.current().name,"palette":p.colors.current().colors,"palette_groups":p.colors.current().groups,"palettes":p.colors.palettes,"palette_presets":crate::palettes::PRESETS.iter().map(|v|v.0).collect::<Vec<_>>(),"characters":characters,"file":s.file,"dirty":s.dirty(),"selection":s.selection(),"revision":s.revision(),"can_undo":s.can_undo(),"can_redo":s.can_redo(),"workspace":s.workspace})
 }
 fn text_result(v: Value) -> Value {
     json!({"content":[{"type":"text","text":v.to_string()}],"isError":false})
@@ -239,9 +239,7 @@ pub fn call(s: &mut Session, method: &str, arguments: Value) -> Result<Value> {
             let mut project =
                 Project::new(&a.name, Character::new(&a.character, a.width, a.height)?)?;
             if let Some(name) = a.palette {
-                let bank = crate::palettes::lookup(&project.palettes, &name)?;
-                project.palette = bank.colors;
-                project.palette_groups = bank.groups;
+                project.colors.palettes[0] = crate::palettes::preset(&name)?;
             }
             s.replace(project, Selection::default(), None, true)?;
         }

@@ -489,7 +489,7 @@ impl Editor {
         }
     }
 }
-fn row_space(ui: &Ui) -> f32 {
+pub(super) fn row_space(ui: &Ui) -> f32 {
     (ui.clip_rect().right().min(ui.max_rect().right()) - ui.next_widget_position().x).max(1.)
 }
 fn sprite_target(s: Selection, i: usize) -> Selection {
@@ -502,7 +502,7 @@ fn sprite_target(s: Selection, i: usize) -> Selection {
         }
     }
 }
-fn draw_row(ui: &Ui, r: Rect, response: &Response, active: bool) {
+pub(super) fn draw_row(ui: &Ui, r: Rect, response: &Response, active: bool) {
     if active || response.hovered() {
         ui.painter()
             .rect_filled(r, 3, if active { SELECTED } else { RAISED });
@@ -512,7 +512,14 @@ fn draw_row(ui: &Ui, r: Rect, response: &Response, active: bool) {
             .rect_filled(Rect::from_min_size(r.min, vec2(2., r.height())), 0, ACCENT);
     }
 }
-fn clipped_name(p: &Painter, r: Rect, offset: f32, name: &str, font: FontId, tint: Color32) {
+pub(super) fn clipped_name(
+    p: &Painter,
+    r: Rect,
+    offset: f32,
+    name: &str,
+    font: FontId,
+    tint: Color32,
+) {
     let mut job = eframe::egui::text::LayoutJob::simple(
         name.to_owned(),
         font,

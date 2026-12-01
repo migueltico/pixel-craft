@@ -413,6 +413,7 @@ impl Editor {
             vec2(columns as f32 * 31. + 6., rows as f32 * 32. + 6.),
         );
         let inner = Rect::from_min_max(pos2(dock.right() + 5., area.top()), area.max);
+        let navigation = Self::navigation_rect(inner);
         let dpi = ctx.pixels_per_point();
         let pattern = self.session.workspace.pattern;
         let [ex, ey] = pattern.tile.extent();
@@ -442,14 +443,14 @@ impl Editor {
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Lienzo de dibujo"));
         let hover = ui.input(|i| i.pointer.hover_pos());
         let world_hover = hover
-            .filter(|p| visible.contains(*p))
+            .filter(|p| visible.contains(*p) && !navigation.contains(*p))
             .map(|pos| pixel_at(pos, rect, scale, c, pattern.tile));
         self.board.hover = world_hover.and_then(|p| pattern.wrap(p, c.width, c.height));
         if self.board.panning.is_some() {
             ctx.set_cursor_icon(CursorIcon::Grabbing);
         } else if self.form.is_none()
             && !ctx.is_context_menu_open()
-            && hover.is_some_and(|p| inner.contains(p))
+            && hover.is_some_and(|p| inner.contains(p) && !navigation.contains(p))
             && self.session.workspace.tool == Tool::Hand
         {
             ctx.set_cursor_icon(CursorIcon::Grab);
@@ -495,6 +496,8 @@ impl Editor {
                         modifiers,
                     } if self.board.active_button.is_none()
                         && inner.contains(pos)
+                        && !navigation.contains(pos)
+                        && !ctx.memory(|m| m.any_popup_open())
                         && !dock.contains(pos)
                         && !ctx.is_context_menu_open()
                         && ctx.layer_id_at(pos) == Some(ui.layer_id()) =>
@@ -654,7 +657,9 @@ impl Editor {
         if pattern.tile != Axes::Off {
             pen.rect_stroke(rect, 0, egui_stroke(1.4, ACCENT), StrokeKind::Outside);
         }
-        if pattern.mirror != Axes::Off || pattern.radial > 1 {
+        if self.session.workspace.pattern_guides
+            && (pattern.mirror != Axes::Off || pattern.radial > 1)
+        {
             let [x, y] = pattern.center2(c.width, c.height);
             let pivot = rect.min + vec2((x + 1) as f32, (y + 1) as f32) * (scale / 2.);
             let stroke = egui_stroke(1., Color32::from_rgba_unmultiplied(255, 171, 94, 160));
@@ -675,7 +680,20 @@ impl Editor {
                 ));
             }
             if pattern.radial > 1 {
-                pen.circle_stroke(pivot, 4., stroke);
+                let guide = pen.with_clip_rect(rect.intersect(pen.clip_rect()));
+                let radius = rect.size().length();
+                for i in 0..pattern.radial {
+                    let angle = std::f32::consts::TAU * f32::from(i) / f32::from(pattern.radial)
+                        - std::f32::consts::FRAC_PI_2;
+                    guide.extend(eframe::egui::Shape::dashed_line(
+                        &[pivot, pivot + Vec2::angled(angle) * radius],
+                        stroke,
+                        5.,
+                        5.,
+                    ));
+                }
+                guide.circle_filled(pivot, 3., DARK);
+                guide.circle_stroke(pivot, 4., stroke);
             }
         }
         if pattern.tile == Axes::Off {
@@ -774,6 +792,7 @@ impl Editor {
                 }
             });
         }
+        self.canvas_navigation(ui, navigation);
         painter.text(
             area.left_bottom() + vec2(12., -9.),
             Align2::LEFT_BOTTOM,

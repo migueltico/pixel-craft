@@ -70,7 +70,7 @@ La biblioteca navega del proyecto a sus carpetas, sprites, poses base y clips. C
 
 | Entidad | Propiedades y reglas | Propietario |
 | --- | --- | --- |
-| Proyecto | Versión del formato, nombre, carpetas con identificador y padre opcional, tamaño predeterminado para sprites nuevos, paleta activa de hasta 256 muestras, categorías opcionales, hasta 32 paletas propias y sprites ordenados. | Archivo `.pixelcraft` |
+| Proyecto | Versión del formato, nombre, carpetas con identificador y padre opcional, tamaño predeterminado para sprites nuevos, hasta 64 paletas con nombre, una activa, hasta 256 muestras por paleta y categorías opcionales y sprites ordenados. | Archivo `.pixelcraft` |
 | Personaje | Nombre, ancho y alto fijos en píxeles, capas ordenadas de fondo a frente, una pose base y clips. | Proyecto |
 | Capa | Nombre, visibilidad, opacidad de 0 a 255, mezcla y ajustes de color. Su posición identifica una celda en cada pose del mismo personaje. | Personaje |
 | Clip | Nombre único en el personaje, hasta 32 etiquetas y uno o más fotogramas ordenados. | Personaje |
@@ -131,6 +131,18 @@ Las pruebas funcionales cubren el editor y sus archivos. La facilidad de aprendi
 El formato 4 abre proyectos de las versiones 1, 2 y 3. Los sprites anteriores aparecen en la raíz y las paletas anteriores aparecen sin categorías. Los huesos que tenían un único alcance lo usan como radio en ambos extremos. Los colores y los dibujos del archivo conservan sus valores.
 
 La vista de mosaico y los ejes de espejo toman como referencia las convenciones del editor de sprites. [Modo mosaico de Aseprite](https://aseprite.org/docs/tiled-mode/) · [Simetría de Aseprite](https://www.aseprite.org/docs/symmetry/)
+
+### Acciones de dibujo, paletas y cuadros en la versión 0.6
+
+| Resultado | Implementación y alcance | Comprobación |
+| --- | --- | --- |
+| Elegir el patrón antes de dibujar | Radial, Espejo y Mosaico tienen botones independientes en la cabecera. Cada uno muestra su estado. Radial y Espejo comparten el centro, definido en medios píxeles. Las guías se dibujan sobre la vista. | Activar cuatro sectores, espejo vertical y mosaico en ambos ejes. Ajustar la ventana desde la esquina conserva el dibujo y los tres modos. |
+| Conocer el destino antes de soltar un cuadro | Cada mitad de una miniatura identifica un hueco de inserción. La miniatura flotante muestra el cambio de puesto. La banda de destino atraviesa las pistas. En los bordes se desplaza el tiempo visible. | Mover el primero al final y de vuelta. Comprobar dibujos por capa, duración, selección y Deshacer. Esc, soltar fuera del panel y una revisión externa cancelan el arrastre. |
+| Organizar y editar paletas por su nombre | El proyecto guarda una colección ordenada y el índice de la paleta activa. Cada fila tiene acciones propias. Los colores y las categorías pertenecen a una paleta. Una transferencia valida el destino antes de modificar el origen. | Crear dos paletas, añadir muestras desde el + de una fila inactiva, mover una categoría completa, guardar y reabrir. Si ya existe una categoría con ese nombre, ambas paletas conservan su contenido. |
+
+El formato 5 conserva los bancos guardados de los formatos anteriores y las muestras que estuvieran en uso. Si esas muestras diferían de los bancos guardados, se recuperan en su propia paleta. La numeración visual puede empezar en 0 o en 1. Los comandos de edición siguen recibiendo índices desde cero.
+
+La herramienta de simetría dispone de un sitio fijo en la barra de opciones, siguiendo la convención de acceso directo a simetría de Photoshop. [Pintar patrones simétricos en Photoshop](https://helpx.adobe.com/photoshop/desktop/apply-painting-techniques/create-fill-with-patterns/paint-symmetrical-patterns.html)
 
 ### Referencias de diseño
 

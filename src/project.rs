@@ -48,13 +48,10 @@ pub struct Project {
     #[serde(deserialize_with = "read_version")]
     pub version: u32,
     pub name: String,
-    pub palette: Vec<String>,
-    #[serde(default)]
-    pub palettes: Vec<crate::palettes::Palette>,
+    #[serde(flatten)]
+    pub colors: crate::palettes::Library,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<crate::catalog::Folder>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub palette_groups: Vec<crate::palettes::Group>,
     #[serde(default)]
     pub canvas_default: Option<[u32; 2]>,
     pub characters: Vec<Character>,
@@ -121,7 +118,7 @@ pub struct Selection {
 
 fn read_version<'de, D: Deserializer<'de>>(input: D) -> std::result::Result<u32, D::Error> {
     let version = u32::deserialize(input)?;
-    Ok(if matches!(version, 1..=3) { 4 } else { version })
+    Ok(if matches!(version, 1..=4) { 5 } else { version })
 }
 pub fn name(value: &str) -> Result<String> {
     let s = value.trim();
@@ -208,13 +205,11 @@ impl Project {
 
     pub fn new(label: &str, character: Character) -> Result<Self> {
         Ok(Self {
-            version: 4,
+            version: 5,
             folders: vec![],
-            palette_groups: vec![],
+            colors: Default::default(),
             canvas_default: Some([character.width, character.height]),
             name: name(label)?,
-            palettes: vec![],
-            palette: DEFAULT_PALETTE.iter().map(|s| s.to_string()).collect(),
             characters: vec![character],
         })
     }
@@ -229,36 +224,17 @@ impl Project {
         Ok(())
     }
     pub fn validate(&self) -> Result<()> {
-        if self.version != 4 {
+        if self.version != 5 {
             return Err("Esta versión del archivo requiere otro lector de Pixel Craft.".into());
         }
         name(&self.name)?;
-        if self.characters.is_empty()
-            || self.characters.len() > 64
-            || self.palette.is_empty()
-            || self.palette.len() > 256
-        {
-            return Err("El proyecto admite de 1 a 64 sprites y de 1 a 256 colores.".into());
+        if self.characters.is_empty() || self.characters.len() > 64 {
+            return Err("El proyecto admite de 1 a 64 sprites.".into());
         }
-        if self.palettes.len() > 32 {
-            return Err("Demasiadas paletas.".into());
-        }
+        self.colors.validate()?;
         crate::catalog::validate(self)?;
         if let Some([w, h]) = self.canvas_default {
             dimensions(w, h)?;
-        }
-        crate::palettes::validate_groups(&self.palette_groups, &self.palette)?;
-        let mut palette_names = HashSet::new();
-        for p in &self.palettes {
-            name(&p.name)?;
-            crate::palettes::validate_colors(&p.colors)?;
-            crate::palettes::validate_groups(&p.groups, &p.colors)?;
-            if !palette_names.insert(p.name.to_lowercase()) {
-                return Err("Nombres de paleta repetidos.".into());
-            }
-        }
-        for swatch in &self.palette {
-            rgb(swatch)?;
         }
         let mut total = 0;
         let mut people = HashSet::new();
